@@ -63,7 +63,20 @@ class HearthlikeDayCard extends HTMLElement {
         (this._onCalendarUpdated = null));
   }
   _forceRefresh() {
-    (this._events = null), this._maybeFetch();
+    (this._load = null), this._maybeFetch(!0);
+  }
+  // The calendar card turns this off for the views that aren't showing: they neither load nor redraw.
+  set active(on) {
+    if (!on) this._inactive = !0;
+    else if (this._inactive) {
+      (this._inactive = !1), this._stale && this._render(), this._maybeFetch(!0);
+    }
+  }
+  // Back on the dashboard after being away: start on today again, or refresh if already there.
+  resume() {
+    this._dateKey(this._selectedDate) !== this._dateKey(new Date())
+      ? this._goToday()
+      : this._maybeFetch(!0);
   }
   getCardSize() {
     return 10;
@@ -110,44 +123,60 @@ class HearthlikeDayCard extends HTMLElement {
       }, 3e4)));
   }
   async _maybeFetch(force) {
+    if (this._inactive) return;
     if (
-      (window.__hearthlikeCalendarUpdatedAt &&
-        window.__hearthlikeCalendarUpdatedAt !== this._lastCalendarUpdateSeen &&
-        ((this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt),
-        (this._events = null)),
-      !this._hass || !this._config)
-    )
-      return;
+      window.__hearthlikeCalendarUpdatedAt &&
+      window.__hearthlikeCalendarUpdatedAt !== this._lastCalendarUpdateSeen
+    ) {
+      (this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt),
+        (this._load = null),
+        (force = !0);
+    }
+    if (!this._hass || !this._config) return;
     const e = this._dateKey(this._selectedDate);
     if (!force && this._fetchedKey === e && this._events) return;
     this._fetchedKey = e;
     const t = new Date(this._selectedDate),
       n = new Date(this._selectedDate);
     n.setDate(n.getDate() + 1);
-    const a = Array.from(new Set(this._getColumns().flatMap((e) => e.entities))),
-      i = {};
-    let failed = !1;
+    // One request per calendar at a time. A new day (_events cleared) or a forced refresh (_load cleared)
+    // starts over, and answers to older requests are ignored.
+    if (!this._load || this._load.events !== this._events) {
+      (this._events = this._events || {}), (this._load = { events: this._events, busy: new Set() });
+    }
+    const load = this._load,
+      current = () => this._load === load && this._events === load.events;
     await Promise.all(
-      a.map(async (e) => {
+      Array.from(new Set(this._getColumns().flatMap((e) => e.entities))).map(async (e) => {
+        if (load.busy.has(e)) return;
+        load.busy.add(e);
         try {
           const a =
-            "calendars/" +
-            e +
-            "?start=" +
-            encodeURIComponent(t.toISOString()) +
-            "&end=" +
-            encodeURIComponent(n.toISOString());
-          i[e] = (await this._hass.callApi("GET", a)) || [];
+              "calendars/" +
+              e +
+              "?start=" +
+              encodeURIComponent(t.toISOString()) +
+              "&end=" +
+              encodeURIComponent(n.toISOString()),
+            events = (await this._hass.callApi("GET", a)) || [];
+          // Draw each calendar as soon as it arrives.
+          current() &&
+            JSON.stringify(load.events[e]) !== JSON.stringify(events) &&
+            ((load.events[e] = events), this._renderSoon());
         } catch (t) {
-          (failed = !0), (i[e] = (this._events && this._events[e]) || []);
+          // Keep what we already had for this calendar; the next tick asks again.
+        } finally {
+          load.busy.delete(e);
         }
       }),
     );
-    if (this._dateKey(this._selectedDate) === e) {
-      failed && (this._fetchedKey = null);
-      const changed = !this._events || JSON.stringify(this._events) !== JSON.stringify(i);
-      (this._events = i), changed && this._render();
-    }
+  }
+  // Calendars that answer close together share one redraw.
+  _renderSoon() {
+    this._renderTimer ||
+      (this._renderTimer = setTimeout(() => {
+        (this._renderTimer = null), this._render();
+      }, 50));
   }
   _shiftDay(e) {
     const t = new Date(this._selectedDate);
@@ -621,6 +650,8 @@ class HearthlikeDayCard extends HTMLElement {
   }
   _render() {
     if (!this._config || !this.shadowRoot) return;
+    this._stale = !!this._inactive;
+    if (this._stale) return;
     if (this._dialogOpen) return;
     const e = this.shadowRoot.querySelector(".grid-scroll");
     e && (this._lastScrollTop = e.scrollTop);

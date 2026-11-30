@@ -112,15 +112,18 @@ class HearthlikeCalendarCard extends HTMLElement {
     this._idleTimer = null;
     if (this._dialogOpen) { this._armIdle(); return; }
     this._dirty = false;
-    this._setActiveTab(this._defaultView());
+    // Reset while every view is asleep, so only the one then shown loads, once.
+    [this._dayCard, this._weekCard, this._monthCard].forEach((card) => card && (card.active = false));
     if (this._dayCard && this._dayCard._goToday) this._dayCard._goToday();
     if (this._weekCard && this._weekCard._goThisWeek) this._weekCard._goThisWeek();
     if (this._monthCard && this._monthCard._goThisMonth) this._monthCard._goThisMonth();
+    this._setActiveTab(this._defaultView());
   }
 
   disconnectedCallback() {
     clearTimeout(this._idleTimer);
     this._idleTimer = null;
+    this._wasRemoved = true;
   }
 
   set hass(hass) {
@@ -140,6 +143,10 @@ class HearthlikeCalendarCard extends HTMLElement {
 
   connectedCallback() {
     if (this._config) this._render();
+    if (this._wasRemoved) {
+      this._wasRemoved = false;
+      [this._dayCard, this._weekCard, this._monthCard].forEach((card) => card && card.resume && card.resume());
+    }
     this._armIdle();
   }
 
@@ -459,6 +466,8 @@ class HearthlikeCalendarCard extends HTMLElement {
     this.shadowRoot.querySelector('[data-pane="day"]').appendChild(this._dayCard);
     this.shadowRoot.querySelector('[data-pane="week"]').appendChild(this._weekCard);
     this.shadowRoot.querySelector('[data-pane="month"]').appendChild(this._monthCard);
+    // _setActiveTab wakes the view that is showing.
+    [this._dayCard, this._weekCard, this._monthCard].forEach((card) => { card.active = false; });
     this.shadowRoot.querySelectorAll('.tab').forEach((el) => {
       el.addEventListener('click', () => this._setActiveTab(el.dataset.tab));
     });
@@ -477,18 +486,22 @@ class HearthlikeCalendarCard extends HTMLElement {
       return;
     }
     this._ensureBuilt();
-    const day = this._config.day || {};
-    const week = this._config.week || {};
-    const month = this._config.month || {};
-    this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day });
-    this._weekCard.setConfig({ type: 'custom:hearthlike-week-card', ...week });
-    this._monthCard.setConfig({ type: 'custom:hearthlike-month-card', ...month });
+    // Only a new config resets the views; coming back on screen keeps what they have loaded.
+    if (this._appliedConfig !== this._config) {
+      this._appliedConfig = this._config;
+      const day = this._config.day || {};
+      const week = this._config.week || {};
+      const month = this._config.month || {};
+      this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day });
+      this._weekCard.setConfig({ type: 'custom:hearthlike-week-card', ...week });
+      this._monthCard.setConfig({ type: 'custom:hearthlike-month-card', ...month });
+    }
+    this._setActiveTab(this._activeTab);
     if (this._hass) {
       this._dayCard.hass = this._hass;
       this._weekCard.hass = this._hass;
       this._monthCard.hass = this._hass;
     }
-    this._setActiveTab(this._activeTab);
   }
 
   _setActiveTab(tab) {
@@ -499,6 +512,10 @@ class HearthlikeCalendarCard extends HTMLElement {
     this.shadowRoot.querySelectorAll('.pane').forEach((el) => {
       el.classList.toggle('active', el.dataset.pane === tab);
     });
+    // Only the view on screen loads and redraws.
+    this._dayCard.active = tab === 'day';
+    this._weekCard.active = tab === 'week';
+    this._monthCard.active = tab === 'month';
   }
 }
 if (!customElements.get('hearthlike-calendar-card')) customElements.define('hearthlike-calendar-card', HearthlikeCalendarCard);

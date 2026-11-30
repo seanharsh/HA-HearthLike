@@ -116,15 +116,18 @@ class HearthlikeCalendarCard extends HTMLElement {
     this._idleTimer = null;
     if (this._dialogOpen) { this._armIdle(); return; }
     this._dirty = false;
-    this._setActiveTab(this._defaultView());
+    // Reset while every view is asleep, so only the one then shown loads, once.
+    [this._dayCard, this._weekCard, this._monthCard].forEach((card) => card && (card.active = false));
     if (this._dayCard && this._dayCard._goToday) this._dayCard._goToday();
     if (this._weekCard && this._weekCard._goThisWeek) this._weekCard._goThisWeek();
     if (this._monthCard && this._monthCard._goThisMonth) this._monthCard._goThisMonth();
+    this._setActiveTab(this._defaultView());
   }
 
   disconnectedCallback() {
     clearTimeout(this._idleTimer);
     this._idleTimer = null;
+    this._wasRemoved = true;
   }
 
   set hass(hass) {
@@ -144,6 +147,10 @@ class HearthlikeCalendarCard extends HTMLElement {
 
   connectedCallback() {
     if (this._config) this._render();
+    if (this._wasRemoved) {
+      this._wasRemoved = false;
+      [this._dayCard, this._weekCard, this._monthCard].forEach((card) => card && card.resume && card.resume());
+    }
     this._armIdle();
   }
 
@@ -463,6 +470,8 @@ class HearthlikeCalendarCard extends HTMLElement {
     this.shadowRoot.querySelector('[data-pane="day"]').appendChild(this._dayCard);
     this.shadowRoot.querySelector('[data-pane="week"]').appendChild(this._weekCard);
     this.shadowRoot.querySelector('[data-pane="month"]').appendChild(this._monthCard);
+    // _setActiveTab wakes the view that is showing.
+    [this._dayCard, this._weekCard, this._monthCard].forEach((card) => { card.active = false; });
     this.shadowRoot.querySelectorAll('.tab').forEach((el) => {
       el.addEventListener('click', () => this._setActiveTab(el.dataset.tab));
     });
@@ -481,18 +490,22 @@ class HearthlikeCalendarCard extends HTMLElement {
       return;
     }
     this._ensureBuilt();
-    const day = this._config.day || {};
-    const week = this._config.week || {};
-    const month = this._config.month || {};
-    this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day });
-    this._weekCard.setConfig({ type: 'custom:hearthlike-week-card', ...week });
-    this._monthCard.setConfig({ type: 'custom:hearthlike-month-card', ...month });
+    // Only a new config resets the views; coming back on screen keeps what they have loaded.
+    if (this._appliedConfig !== this._config) {
+      this._appliedConfig = this._config;
+      const day = this._config.day || {};
+      const week = this._config.week || {};
+      const month = this._config.month || {};
+      this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day });
+      this._weekCard.setConfig({ type: 'custom:hearthlike-week-card', ...week });
+      this._monthCard.setConfig({ type: 'custom:hearthlike-month-card', ...month });
+    }
+    this._setActiveTab(this._activeTab);
     if (this._hass) {
       this._dayCard.hass = this._hass;
       this._weekCard.hass = this._hass;
       this._monthCard.hass = this._hass;
     }
-    this._setActiveTab(this._activeTab);
   }
 
   _setActiveTab(tab) {
@@ -503,6 +516,10 @@ class HearthlikeCalendarCard extends HTMLElement {
     this.shadowRoot.querySelectorAll('.pane').forEach((el) => {
       el.classList.toggle('active', el.dataset.pane === tab);
     });
+    // Only the view on screen loads and redraws.
+    this._dayCard.active = tab === 'day';
+    this._weekCard.active = tab === 'week';
+    this._monthCard.active = tab === 'month';
   }
 }
 if (!customElements.get('hearthlike-calendar-card')) customElements.define('hearthlike-calendar-card', HearthlikeCalendarCard);
@@ -1500,7 +1517,20 @@ class HearthlikeDayCard extends HTMLElement {
         (this._onCalendarUpdated = null));
   }
   _forceRefresh() {
-    (this._events = null), this._maybeFetch();
+    (this._load = null), this._maybeFetch(!0);
+  }
+  // The calendar card turns this off for the views that aren't showing: they neither load nor redraw.
+  set active(on) {
+    if (!on) this._inactive = !0;
+    else if (this._inactive) {
+      (this._inactive = !1), this._stale && this._render(), this._maybeFetch(!0);
+    }
+  }
+  // Back on the dashboard after being away: start on today again, or refresh if already there.
+  resume() {
+    this._dateKey(this._selectedDate) !== this._dateKey(new Date())
+      ? this._goToday()
+      : this._maybeFetch(!0);
   }
   getCardSize() {
     return 10;
@@ -1547,44 +1577,60 @@ class HearthlikeDayCard extends HTMLElement {
       }, 3e4)));
   }
   async _maybeFetch(force) {
+    if (this._inactive) return;
     if (
-      (window.__hearthlikeCalendarUpdatedAt &&
-        window.__hearthlikeCalendarUpdatedAt !== this._lastCalendarUpdateSeen &&
-        ((this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt),
-        (this._events = null)),
-      !this._hass || !this._config)
-    )
-      return;
+      window.__hearthlikeCalendarUpdatedAt &&
+      window.__hearthlikeCalendarUpdatedAt !== this._lastCalendarUpdateSeen
+    ) {
+      (this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt),
+        (this._load = null),
+        (force = !0);
+    }
+    if (!this._hass || !this._config) return;
     const e = this._dateKey(this._selectedDate);
     if (!force && this._fetchedKey === e && this._events) return;
     this._fetchedKey = e;
     const t = new Date(this._selectedDate),
       n = new Date(this._selectedDate);
     n.setDate(n.getDate() + 1);
-    const a = Array.from(new Set(this._getColumns().flatMap((e) => e.entities))),
-      i = {};
-    let failed = !1;
+    // One request per calendar at a time. A new day (_events cleared) or a forced refresh (_load cleared)
+    // starts over, and answers to older requests are ignored.
+    if (!this._load || this._load.events !== this._events) {
+      (this._events = this._events || {}), (this._load = { events: this._events, busy: new Set() });
+    }
+    const load = this._load,
+      current = () => this._load === load && this._events === load.events;
     await Promise.all(
-      a.map(async (e) => {
+      Array.from(new Set(this._getColumns().flatMap((e) => e.entities))).map(async (e) => {
+        if (load.busy.has(e)) return;
+        load.busy.add(e);
         try {
           const a =
-            "calendars/" +
-            e +
-            "?start=" +
-            encodeURIComponent(t.toISOString()) +
-            "&end=" +
-            encodeURIComponent(n.toISOString());
-          i[e] = (await this._hass.callApi("GET", a)) || [];
+              "calendars/" +
+              e +
+              "?start=" +
+              encodeURIComponent(t.toISOString()) +
+              "&end=" +
+              encodeURIComponent(n.toISOString()),
+            events = (await this._hass.callApi("GET", a)) || [];
+          // Draw each calendar as soon as it arrives.
+          current() &&
+            JSON.stringify(load.events[e]) !== JSON.stringify(events) &&
+            ((load.events[e] = events), this._renderSoon());
         } catch (t) {
-          (failed = !0), (i[e] = (this._events && this._events[e]) || []);
+          // Keep what we already had for this calendar; the next tick asks again.
+        } finally {
+          load.busy.delete(e);
         }
       }),
     );
-    if (this._dateKey(this._selectedDate) === e) {
-      failed && (this._fetchedKey = null);
-      const changed = !this._events || JSON.stringify(this._events) !== JSON.stringify(i);
-      (this._events = i), changed && this._render();
-    }
+  }
+  // Calendars that answer close together share one redraw.
+  _renderSoon() {
+    this._renderTimer ||
+      (this._renderTimer = setTimeout(() => {
+        (this._renderTimer = null), this._render();
+      }, 50));
   }
   _shiftDay(e) {
     const t = new Date(this._selectedDate);
@@ -2058,6 +2104,8 @@ class HearthlikeDayCard extends HTMLElement {
   }
   _render() {
     if (!this._config || !this.shadowRoot) return;
+    this._stale = !!this._inactive;
+    if (this._stale) return;
     if (this._dialogOpen) return;
     const e = this.shadowRoot.querySelector(".grid-scroll");
     e && (this._lastScrollTop = e.scrollTop);
@@ -2828,8 +2876,24 @@ class HearthlikeMonthCard extends HTMLElement {
   // added event shows up immediately instead of waiting for the next 30s
   // poll or a manual reload.
   _forceRefresh() {
-    this._events = null;
-    this._maybeFetch();
+    this._load = null;
+    this._maybeFetch(true);
+  }
+  // The calendar card turns this off for the views that aren't showing: they neither load nor redraw.
+  set active(on) {
+    if (!on) {
+      this._inactive = true;
+    } else if (this._inactive) {
+      this._inactive = false;
+      if (this._stale) this._render();
+      this._maybeFetch(true);
+    }
+  }
+  // Back on the dashboard after being away: start on today again, or refresh if already there.
+  resume() {
+    this._selectedDay = null;
+    if (this._dateKey(this._selectedMonthStart) !== this._dateKey(this._startOfMonth(new Date()))) this._goThisMonth();
+    else this._maybeFetch(true);
   }
   getCardSize() {
     return 10;
@@ -2907,12 +2971,14 @@ class HearthlikeMonthCard extends HTMLElement {
   }
   // force: re-query even when this range is already loaded (the 30s tick uses it to pick up outside changes).
   async _maybeFetch(force) {
+    if (this._inactive) return;
     if (
       window.__hearthlikeCalendarUpdatedAt &&
       window.__hearthlikeCalendarUpdatedAt !== this._lastCalendarUpdateSeen
     ) {
       this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt;
-      this._events = null;
+      this._load = null;
+      force = true;
     }
     if (!this._hass || !this._config) return;
     const key = this._dateKey(this._selectedMonthStart);
@@ -2922,10 +2988,18 @@ class HearthlikeMonthCard extends HTMLElement {
     const start = days[0];
     const end = new Date(days[days.length - 1]);
     end.setDate(end.getDate() + 1);
-    const results = {};
-    let failed = false;
+    // One request per calendar at a time. A new range (_events cleared) or a forced refresh (_load cleared)
+    // starts over, and answers to older requests are ignored.
+    if (!this._load || this._load.events !== this._events) {
+      this._events = this._events || {};
+      this._load = { events: this._events, busy: new Set() };
+    }
+    const load = this._load;
+    const current = () => this._load === load && this._events === load.events;
     await Promise.all(
       this._getCalendars().map(async (cal) => {
+        if (load.busy.has(cal.entity)) return;
+        load.busy.add(cal.entity);
         try {
           const path =
             'calendars/' +
@@ -2934,20 +3008,32 @@ class HearthlikeMonthCard extends HTMLElement {
             encodeURIComponent(start.toISOString()) +
             '&end=' +
             encodeURIComponent(end.toISOString());
-          results[cal.entity] = (await this._hass.callApi('GET', path)) || [];
+          const events = (await this._hass.callApi('GET', path)) || [];
+          // Draw each calendar as soon as it arrives.
+          if (current() && JSON.stringify(load.events[cal.entity]) !== JSON.stringify(events)) {
+            load.events[cal.entity] = events;
+            this._renderSoon();
+          }
         } catch (e) {
-          // Keep what we already had for this calendar and retry on the next tick.
-          failed = true;
-          results[cal.entity] = (this._events && this._events[cal.entity]) || [];
+          // Keep what we already had for this calendar; the next tick asks again.
+        } finally {
+          load.busy.delete(cal.entity);
         }
       })
     );
-    if (this._dateKey(this._selectedMonthStart) === key) {
-      if (failed) this._fetchedKey = null;
-      const changed = !this._events || JSON.stringify(this._events) !== JSON.stringify(results);
-      this._events = results;
-      if (changed) this._render();
+    // "No events" is only shown once every calendar has answered.
+    if (current() && !load.busy.size && this._loadedEvents !== load.events) {
+      this._loadedEvents = load.events;
+      this._renderSoon();
     }
+  }
+  // Calendars that answer close together share one redraw.
+  _renderSoon() {
+    if (this._renderTimer) return;
+    this._renderTimer = setTimeout(() => {
+      this._renderTimer = null;
+      this._render();
+    }, 50);
   }
   _shiftMonth(delta) {
     const d = new Date(this._selectedMonthStart);
@@ -3490,7 +3576,7 @@ class HearthlikeMonthCard extends HTMLElement {
   }
 
   _dayListHtml(events) {
-    if (!events.length) return this._events ? '<div class="empty">No events</div>' : '';
+    if (!events.length) return this._events && this._loadedEvents === this._events ? '<div class="empty">No events</div>' : '';
     // Times are minutes from the day's midnight; an event running past it is clipped to this day.
     const clock = (min) => `${Math.floor(min / 60) % 12 || 12}:${String(min % 60).padStart(2, '0')} ${min % 1440 < 720 ? 'AM' : 'PM'}`;
     const whole = (e) => e.isAllDay || (e.startMin <= 0 && e.endMin >= 1440);
@@ -3572,6 +3658,8 @@ class HearthlikeMonthCard extends HTMLElement {
 
   _render() {
     if (!this._config || !this.shadowRoot) return;
+    this._stale = !!this._inactive;
+    if (this._stale) return;
     // While an event-detail dialog is open, skip the periodic/data-driven
     // re-render entirely rather than let a background tick or fetch nuke the
     // dialog out from under the viewer mid-read.
@@ -3981,8 +4069,25 @@ class HearthlikeWeekCard extends HTMLElement {
   // added event shows up immediately instead of waiting for the next 30s
   // poll or a manual reload.
   _forceRefresh() {
-    this._events = null;
-    this._maybeFetch();
+    this._load = null;
+    this._maybeFetch(true);
+  }
+
+  // The calendar card turns this off for the views that aren't showing: they neither load nor redraw.
+  set active(on) {
+    if (!on) {
+      this._inactive = true;
+    } else if (this._inactive) {
+      this._inactive = false;
+      if (this._stale) this._render();
+      this._maybeFetch(true);
+    }
+  }
+
+  // Back on the dashboard after being away: start on today again, or refresh if already there.
+  resume() {
+    if (this._dateKey(this._selectedWeekStart) !== this._dateKey(this._startOfWeek(new Date()))) this._goThisWeek();
+    else this._maybeFetch(true);
   }
 
   getCardSize() {
@@ -4046,12 +4151,14 @@ class HearthlikeWeekCard extends HTMLElement {
 
   // force: re-query even when this range is already loaded (the 30s tick uses it to pick up outside changes).
   async _maybeFetch(force) {
+    if (this._inactive) return;
     if (
       window.__hearthlikeCalendarUpdatedAt &&
       window.__hearthlikeCalendarUpdatedAt !== this._lastCalendarUpdateSeen
     ) {
       this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt;
-      this._events = null;
+      this._load = null;
+      force = true;
     }
     if (!this._hass || !this._config) return;
     const key = this._dateKey(this._selectedWeekStart);
@@ -4060,10 +4167,18 @@ class HearthlikeWeekCard extends HTMLElement {
     const start = new Date(this._selectedWeekStart);
     const end = new Date(this._selectedWeekStart);
     end.setDate(end.getDate() + 7 * (this._config.layout === 'list' ? this._config.weeks : 1));
-    const results = {};
-    let failed = false;
+    // One request per calendar at a time. A new range (_events cleared) or a forced refresh (_load cleared)
+    // starts over, and answers to older requests are ignored.
+    if (!this._load || this._load.events !== this._events) {
+      this._events = this._events || {};
+      this._load = { events: this._events, busy: new Set() };
+    }
+    const load = this._load;
+    const current = () => this._load === load && this._events === load.events;
     await Promise.all(
       this._getCalendars().map(async (cal) => {
+        if (load.busy.has(cal.entity)) return;
+        load.busy.add(cal.entity);
         try {
           const path =
             'calendars/' +
@@ -4072,20 +4187,33 @@ class HearthlikeWeekCard extends HTMLElement {
             encodeURIComponent(start.toISOString()) +
             '&end=' +
             encodeURIComponent(end.toISOString());
-          results[cal.entity] = (await this._hass.callApi('GET', path)) || [];
+          const events = (await this._hass.callApi('GET', path)) || [];
+          // Draw each calendar as soon as it arrives.
+          if (current() && JSON.stringify(load.events[cal.entity]) !== JSON.stringify(events)) {
+            load.events[cal.entity] = events;
+            this._renderSoon();
+          }
         } catch (e) {
-          // Keep what we already had for this calendar and retry on the next tick.
-          failed = true;
-          results[cal.entity] = (this._events && this._events[cal.entity]) || [];
+          // Keep what we already had for this calendar; the next tick asks again.
+        } finally {
+          load.busy.delete(cal.entity);
         }
       })
     );
-    if (this._dateKey(this._selectedWeekStart) === key) {
-      if (failed) this._fetchedKey = null;
-      const changed = !this._events || JSON.stringify(this._events) !== JSON.stringify(results);
-      this._events = results;
-      if (changed) this._render();
+    // "No events" is only shown once every calendar has answered.
+    if (current() && !load.busy.size && this._loadedEvents !== load.events) {
+      this._loadedEvents = load.events;
+      this._renderSoon();
     }
+  }
+
+  // Calendars that answer close together share one redraw.
+  _renderSoon() {
+    if (this._renderTimer) return;
+    this._renderTimer = setTimeout(() => {
+      this._renderTimer = null;
+      this._render();
+    }, 50);
   }
 
   _shiftWeek(delta) {
@@ -4796,7 +4924,7 @@ class HearthlikeWeekCard extends HTMLElement {
         .join('');
       daysHtml.push(`<div class="day${isToday ? ' today' : ''}${isPastDay ? ' past-day' : ''}" part="day">
         <div class="date"><span class="number">${d.getDate()}</span><span class="month">${this._MONTH_NAMES[d.getMonth()]}</span><span class="month short">${this._MONTH_NAMES[d.getMonth()].slice(0, 3)}</span><span class="weekday">${this._WEEKDAY_NAMES[d.getDay()].slice(0, 3)}</span></div>
-        <div class="events">${eventsHtml || (this._events ? '<div class="none">No events</div>' : '')}</div>
+        <div class="events">${eventsHtml || (this._events && this._loadedEvents === this._events ? '<div class="none">No events</div>' : '')}</div>
       </div>`);
     }
     this.shadowRoot.innerHTML = `
@@ -4850,6 +4978,8 @@ class HearthlikeWeekCard extends HTMLElement {
 
   _render() {
     if (!this._config || !this.shadowRoot) return;
+    this._stale = !!this._inactive;
+    if (this._stale) return;
     // While an event-detail dialog is open, skip the periodic/data-driven
     // re-render entirely rather than let a background tick or fetch nuke the
     // dialog out from under the viewer mid-read.
