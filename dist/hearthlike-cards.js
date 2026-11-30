@@ -889,6 +889,16 @@ class HearthlikeDashboardCard extends HTMLElement {
     return this._hass;
   }
 
+  // Home Assistant sets this while the dashboard is being edited.
+  set editMode(on) {
+    this._editMode = !!on;
+    this.toggleAttribute('editing', this._editMode);
+  }
+
+  get editMode() {
+    return this._editMode;
+  }
+
   getCardSize() {
     return 10;
   }
@@ -921,6 +931,8 @@ class HearthlikeDashboardCard extends HTMLElement {
         /* Every size and colour below can be overridden with the --hearthlike-* variables (set them from a theme,
            card-mod, or the card's own "style" option), or restyle anything with "style". See the README. */
         :host { display: block; height: var(--hearthlike-height, calc(100dvh - var(--header-height, 56px))); }
+        /* Edit mode adds a tab bar above the card and the Edit bar below it (119px together); leave room for both. */
+        :host([editing]) { height: var(--hearthlike-height, calc(100dvh - var(--header-height, 56px) - 119px)); }
         .root { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow-x: hidden; overflow-y: auto;
                 background: var(--hearthlike-background, var(--primary-background-color));
                 color: var(--hearthlike-text-color, var(--primary-text-color)); }
