@@ -59,7 +59,9 @@ class HearthlikeWeekCard extends HTMLElement {
       // An empty/omitted "calendars" is the auto-discovery signal (see
       // _getCalendars) rather than an error - lets the card work with zero
       // configuration and still let power users lock in an explicit list.
-      calendars: Array.isArray(config.calendars) ? config.calendars : [],
+      calendars: Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : [],
+      // The first day of the week: 0 Sunday (default), 1 Monday or 6 Saturday.
+      week_start: { monday: 1, saturday: 6 }[config.week_start] || 0,
     };
     this._pinnedThisWeek = true;
     this._selectedWeekStart = this._startOfWeek(new Date());
@@ -173,8 +175,17 @@ class HearthlikeWeekCard extends HTMLElement {
 
   _startOfWeek(d) {
     const x = this._startOfDay(d);
-    x.setDate(x.getDate() - x.getDay()); // back up to Sunday
+    x.setDate(x.getDate() - ((x.getDay() - this._config.week_start + 7) % 7)); // back up to the first day of the week
     return x;
+  }
+
+  // Hidden by the calendar card's filter. They stay loaded, so showing them again needs no request.
+  set hiddenCalendars(list) {
+    this._hidden = new Set(list || []);
+    this._render();
+  }
+  _shownCalendars() {
+    return this._getCalendars().filter((c) => !this._hidden || !this._hidden.has(c.entity));
   }
 
   _dateKey(d) {
@@ -355,7 +366,7 @@ class HearthlikeWeekCard extends HTMLElement {
     // Combine every configured calendar's events, tag each with its color.
     const out = [];
     const ymd = this._localYMD(dayDate);
-    for (const cal of this._getCalendars()) {
+    for (const cal of this._shownCalendars()) {
       const events = (this._events && this._events[cal.entity]) || [];
       for (const e of events) {
         const isAllDay = !!(e.start && e.start.date && !e.start.dateTime);
@@ -848,7 +859,7 @@ class HearthlikeWeekCard extends HTMLElement {
     const weekEndYMD = this._localYMD(days[6]);
     const today = this._startOfDay(new Date());
     const map = new Map();
-    for (const cal of this._getCalendars()) {
+    for (const cal of this._shownCalendars()) {
       const events = (this._events && this._events[cal.entity]) || [];
       for (const e of events) {
         const isAllDay = !!(e.start && e.start.date && !e.start.dateTime);
@@ -1015,7 +1026,7 @@ class HearthlikeWeekCard extends HTMLElement {
         ${HEARTHLIKE_WEEK_SHARED_CSS}
       </style>
       <ha-card>
-        <div class="wk-head" part="header">${this._WEEKDAY_NAMES.map((n) => `<div>${n}</div>`).join('')}</div>
+        <div class="wk-head" part="header">${[...this._WEEKDAY_NAMES.slice(this._config.week_start), ...this._WEEKDAY_NAMES.slice(0, this._config.week_start)].map((n) => `<div>${n}</div>`).join('')}</div>
         <div class="list-scroll"><div class="wk-grid">${daysHtml.join('')}</div></div>
       </ha-card>
     `;
@@ -1324,10 +1335,7 @@ if (!window.customCards.some((c) => c.type === 'hearthlike-week-card'))
   description: 'Sunday-start week view: day columns over several weeks, or an hourly grid',
 });
 
-// Visual GUI editor for hearthlike-week-card's "calendars" list - same pattern as
-// hearthlike-day-card-editor, just one entity-picker + color per row instead of a
-// picker per column (there's no separate "name" field here since the week
-// view doesn't show per-calendar headers).
+// Visual GUI editor for hearthlike-week-card: its layout options and the shared calendars list.
 class HearthlikeWeekCardEditor extends HTMLElement {
   setConfig(config) {
     this._config = config || {};
@@ -1336,15 +1344,19 @@ class HearthlikeWeekCardEditor extends HTMLElement {
   }
 
   set hass(hass) {
-    const first = !this._hass;
     this._hass = hass;
-    // The calendar pickers need hass to render, and the calendar card editor sets it after setConfig.
-    if (first && hass && this._config && this.shadowRoot) {
-      this._render();
-      return;
-    }
-    this.shadowRoot?.querySelectorAll('ha-entity-picker, hearthlike-icon-field').forEach((el) => {
-      el.hass = hass;
+    if (this._calendars) this._calendars.hass = hass;
+  }
+
+  // Set by the calendar card editor, which keeps the calendars and the week start in its own tabs.
+  set embedded(on) {
+    this._embedded = !!on;
+    if (this._calendars) this._applyEmbedded();
+  }
+
+  _applyEmbedded() {
+    this.shadowRoot.querySelectorAll('.hde-cals, .hde-weekstart').forEach((el) => {
+      el.hidden = !!this._embedded;
     });
   }
 
@@ -1356,76 +1368,36 @@ class HearthlikeWeekCardEditor extends HTMLElement {
     }));
   }
 
-  _updateCalendar(idx, patch) {
-    const calendars = (this._config.calendars || []).slice();
-    calendars[idx] = { ...calendars[idx], ...patch };
-    this._config = { ...this._config, calendars };
-    this._emitChange();
-  }
-
   // Set a top-level option, or drop it when empty so the default applies.
   _setOption(key, value) {
     const config = { ...this._config };
-    if (value === '') delete config[key];
+    if (value === '' || value === undefined) delete config[key];
     else config[key] = value;
     this._config = config;
     this._emitChange();
     this._render();
   }
 
-  _addCalendar() {
-    const calendars = (this._config.calendars || []).slice();
-    const palette = ['#378ADD', '#E67E22', '#8E44AD', '#27AE60', '#E74C3C', '#16A085'];
-    calendars.push({ entity: '', color: palette[calendars.length % palette.length] });
-    this._config = { ...this._config, calendars };
-    this._emitChange();
-    this._render();
-  }
-
-  _removeCalendar(idx) {
-    const calendars = (this._config.calendars || []).slice();
-    calendars.splice(idx, 1);
-    this._config = { ...this._config, calendars };
-    this._emitChange();
-    this._render();
-  }
-
-  // Rows are added, removed and updated in place. Home Assistant sends changes straight back through setConfig,
-  // and rebuilding the form can scroll the edit dialog to the top.
   _render() {
     if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
-    if (!this._rows) this._build();
+    if (!this._calendars) this._build();
     const grid = this._config.layout === 'grid';
     this.shadowRoot.getElementById('hde-layout').value = grid ? 'grid' : 'list';
     this.shadowRoot.getElementById('hde-weeks-field').hidden = grid;
     // Never overwrite a number that is being typed.
     const weeks = this.shadowRoot.getElementById('hde-weeks');
     if (this.shadowRoot.activeElement !== weeks) weeks.value = Number(this._config.weeks) || '';
-    const calendars = this._config.calendars || [];
-    while (this._rows.children.length > calendars.length) this._rows.lastElementChild.remove();
-    while (this._rows.children.length < calendars.length) this._rows.appendChild(this._createRow(this._rows.children.length));
-    this.shadowRoot.querySelector('.hde-empty').hidden = calendars.length > 0;
-    calendars.forEach((cal, idx) => this._updateRow(this._rows.children[idx], cal || {}, idx));
+    this.shadowRoot.getElementById('hde-weekstart').value = this._config.week_start || '';
+    this._calendars.value = this._config.calendars || [];
   }
 
   _build() {
     this.shadowRoot.innerHTML = `
       <style>
         .hde-wrap { display:flex; flex-direction:column; gap:10px; padding:8px 0; }
-        .hde-rows { display:flex; flex-direction:column; gap:10px; }
-        .hde-rows:empty { display:none; }
-        .hde-empty { font-size:13px; color:var(--secondary-text-color); }
-        .hde-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-        .hde-icon { order:4; flex:1 1 100%; min-width:0; }
-        .hde-row ha-entity-picker { flex:1; }
-        .hde-color { width:36px; height:32px; border:none; background:none; padding:0; cursor:pointer; }
-        .hde-remove { background:none; border:none; color:var(--secondary-text-color); font-size:16px; cursor:pointer; padding:4px 8px; }
-        .hde-remove:hover { color:#e24b4a; }
-        .hde-add { align-self:flex-start; font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border-radius:6px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }
-        .hde-hint { font-size:12px; color:var(--secondary-text-color); }
         .hde-field { display:flex; flex-direction:column; gap:4px; font-size:14px; color:var(--primary-text-color); }
         .hde-field select, .hde-field input { font:inherit; padding:8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
-        .hde-field[hidden] { display:none; }
+        .hde-field[hidden], .hde-cals[hidden] { display:none; }
       </style>
       <div class="hde-wrap">
         <label class="hde-field">Layout
@@ -1437,66 +1409,32 @@ class HearthlikeWeekCardEditor extends HTMLElement {
         <label class="hde-field" id="hde-weeks-field">Weeks to show (1-26)
           <input id="hde-weeks" type="number" min="1" max="26" placeholder="13" />
         </label>
-        <div class="hde-hint">Leave "calendars" empty (remove all rows) to auto-show every calendar on the system. Add rows to pick specific calendars and colors.</div>
-        <div class="hde-rows"></div>
-        <div class="hde-empty">No calendars configured — the card will auto-discover every calendar.</div>
-        <button class="hde-add" id="hde-add">+ Add calendar</button>
+        <label class="hde-field hde-weekstart">Week starts on
+          <select id="hde-weekstart">
+            <option value="">Sunday (default)</option>
+            <option value="monday">Monday</option>
+            <option value="saturday">Saturday</option>
+          </select>
+        </label>
+        <div class="hde-cals"><hearthlike-calendars-editor></hearthlike-calendars-editor></div>
       </div>
     `;
-    this._rows = this.shadowRoot.querySelector('.hde-rows');
-    this.shadowRoot.getElementById('hde-add').addEventListener('click', () => this._addCalendar());
+    this._calendars = this.shadowRoot.querySelector('hearthlike-calendars-editor');
+    if (this._hass) this._calendars.hass = this._hass;
+    this._calendars.addEventListener('calendars-changed', (ev) => {
+      ev.stopPropagation();
+      const config = { ...this._config };
+      if (ev.detail.value.length) config.calendars = ev.detail.value;
+      else delete config.calendars;
+      this._config = config;
+      this._emitChange();
+    });
     this.shadowRoot.getElementById('hde-layout').addEventListener('change', (ev) => this._setOption('layout', ev.target.value === 'grid' ? 'grid' : ''));
     this.shadowRoot.getElementById('hde-weeks').addEventListener('change', (ev) => this._setOption('weeks', Number(ev.target.value) || ''));
-  }
-
-  // A row keeps its position for as long as it exists, so its listeners can hold the calendar index.
-  _createRow(idx) {
-    const row = document.createElement('div');
-    row.className = 'hde-row';
-    row.setAttribute('data-idx', idx);
-    row.innerHTML = `
-      <input class="hde-color" data-idx="${idx}" type="color" />
-      <button class="hde-remove" data-idx="${idx}" title="Remove calendar">&#10005;</button>
-      <hearthlike-icon-field class="hde-icon" data-idx="${idx}"></hearthlike-icon-field>`;
-    const field = row.querySelector('hearthlike-icon-field');
-    field.label = 'Event icon (search, emoji, image URL or entity)';
-    field.addEventListener('icon-changed', (ev) => this._updateCalendar(idx, { icon: ev.detail.value }));
-    row.querySelector('.hde-color').addEventListener('change', (ev) => this._updateCalendar(idx, { color: ev.target.value }));
-    row.querySelector('.hde-remove').addEventListener('click', () => this._removeCalendar(idx));
-    return row;
-  }
-
-  _createPicker(row, idx) {
-    const picker = document.createElement('ha-entity-picker');
-    picker.className = 'hde-picker';
-    picker.setAttribute('data-idx', idx);
-    picker.hass = this._hass;
-    picker.includeDomains = ['calendar'];
-    picker.label = 'Calendar';
-    picker.allowCustomEntity = true;
-    picker.addEventListener('value-changed', (ev) => {
-      const entity = ev.detail.value || '';
-      picker.value = entity;
-      row.querySelector('hearthlike-icon-field').entities = [entity];
-      this._updateCalendar(idx, { entity });
-    });
-    row.prepend(picker);
-    return picker;
-  }
-
-  _updateRow(row, cal, idx) {
-    const field = row.querySelector('hearthlike-icon-field');
-    row.querySelector('.hde-color').value = cal.color || '#378ADD';
-    if (this._hass) {
-      const picker = row.querySelector('.hde-picker') || this._createPicker(row, idx);
-      if (picker.value !== (cal.entity || '')) picker.value = cal.entity || '';
-      field.hass = this._hass;
-    }
-    field.entities = [cal.entity || ''];
-    field.value = cal.icon || '';
+    this.shadowRoot.getElementById('hde-weekstart').addEventListener('change', (ev) => this._setOption('week_start', ev.target.value));
+    this._applyEmbedded();
   }
 }
-
 if (!customElements.get('hearthlike-week-card-editor')) customElements.define('hearthlike-week-card-editor', HearthlikeWeekCardEditor);
 
 // Version banner. dist/build.sh fills in the version from CHANGELOG.md; unbundled or unreleased shows "dev".

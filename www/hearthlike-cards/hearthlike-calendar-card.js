@@ -36,34 +36,36 @@
 // below is a direct copy of hearthlike-fab-card's implementation, just wired up
 // to this card's own config/hass instead of a standalone element.
 //
-// Config shape (deliberately keeps day's per-person "columns" schema
-// separate from week/month's flat per-calendar "calendars" schema, since
-// those are genuinely different color models - Day colors by person
-// column, Week/Month color by individual calendar entity - not a
-// duplication to be merged):
+// Config shape. Calendars are listed once, for every view:
 //
 // type: custom:hearthlike-calendar-card
-// day:
+// calendars:                      # omit to show every calendar known to Home Assistant
+//   - entity: calendar.family
+//     name: Family                # optional, defaults to the calendar's own name
+//     color: '#378ADD'
+//     icon: mdi:home              # optional, shown before event titles
+//     person: person.sam          # optional: in Sam's Day column and filter group; a list puts it in each person's
+//                                 # (person: [person.sam, person.alex])
+//     group: Kids                 # optional: a Day column and filter group that is not a person
+//     shared: true                # optional: shown in every Day column
+// people:                         # optional: order (and name) of the Day columns
+//   - entity: person.sam
+// week_start: sunday              # sunday (default) | monday | saturday
+// day:                            # options for one view only
 //   hour_start: 0
 //   hour_end: 24
 //   px_per_hour: 64
-//   visible_hours: 10
-//   columns: [{ name, color, entities: [...] }, ...]
-//   calendar_colors: {...}
 // week:
-//   hour_start: 0
-//   hour_end: 24
-//   px_per_hour: 64
-//   calendars: [{ entity, color }, ...]
+//   layout: list                  # list | grid
+//   weeks: 13
 // month:
-//   calendars: [{ entity, color }, ...]
-// fab:
-//   calendars: ['calendar.family', ...]   // restricts the Add Event dropdown;
-//                                          // omit/empty to auto-discover every
-//                                          // calendar known to HA.
+//   layout: dots                  # dots | events
 // default_view: day               # which tab shows first: day | week | month (default day)
 // idle_timeout: 120               # seconds without touching the card before it returns to
 //                                 # default_view and today's date; omit or 0 to never reset
+//
+// The filter button at the right of the tab bar hides and shows calendars (and whole people) on
+// every view; the choice is kept in this browser.
 
 class HearthlikeCalendarCard extends HTMLElement {
   static getConfigElement() {
@@ -71,13 +73,10 @@ class HearthlikeCalendarCard extends HTMLElement {
   }
 
   static getStubConfig() {
-    return {
-      day: { columns: [] },
-      week: { calendars: [] },
-      month: { calendars: [] },
-      fab: { calendars: [] },
-    };
+    return {};
   }
+
+  _DEFAULT_PALETTE = ['#378ADD', '#E67E22', '#8E44AD', '#27AE60', '#E74C3C', '#16A085', '#F39C12', '#2980B9'];
 
   setConfig(config) {
     if (!config) throw new Error('Invalid configuration');
@@ -181,25 +180,161 @@ class HearthlikeCalendarCard extends HTMLElement {
     return d.getFullYear() + '-' + this._pad(d.getMonth() + 1) + '-' + this._pad(d.getDate());
   }
 
-  _calendarEntities() {
+  // The configured calendars, or one entry per calendar known to Home Assistant, in the same order and
+  // colors the views use.
+  _calendars() {
+    const configured = Array.isArray(this._config.calendars) ? this._config.calendars.filter((c) => c && c.entity) : [];
+    if (configured.length) return configured;
     if (!this._hass) return [];
-    const fabConfig = this._config.fab || {};
-    const configured = Array.isArray(fabConfig.calendars) && fabConfig.calendars.length ? fabConfig.calendars : null;
-    if (configured) {
-      return configured
-        .map((c) => (typeof c === 'string' ? c : (c && (c.entity || c.entity_id))))
-        .filter((id) => id && this._hass.states[id])
-        .map((id) => ({
-          id,
-          name: (this._hass.states[id].attributes && this._hass.states[id].attributes.friendly_name) || id,
-        }));
-    }
     return Object.keys(this._hass.states)
       .filter((id) => id.startsWith('calendar.'))
-      .map((id) => ({
-        id,
-        name: (this._hass.states[id].attributes && this._hass.states[id].attributes.friendly_name) || id,
-      }));
+      .sort()
+      .map((entity, i) => ({ entity, color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length] }));
+  }
+
+  _friendlyName(id) {
+    const st = this._hass && this._hass.states[id];
+    return (st && st.attributes && st.attributes.friendly_name) || id;
+  }
+
+  // The Add Event list: every calendar the views show.
+  _calendarEntities() {
+    if (!this._hass) return [];
+    return this._calendars()
+      .filter((c) => this._hass.states[c.entity])
+      .map((c) => ({ id: c.entity, name: c.name || this._friendlyName(c.entity) }));
+  }
+
+  // ---- filter: hide calendars, or whole people and groups (Day columns), on every view ----
+
+  _loadHidden() {
+    this._hidden = [];
+    this._hiddenColumns = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem('hearthlike-hidden-calendars') || 'null');
+      if (saved && Array.isArray(saved.calendars)) this._hidden = saved.calendars;
+      if (saved && Array.isArray(saved.columns)) this._hiddenColumns = saved.columns;
+    } catch (e) {
+      // Nothing usable saved: show everything.
+    }
+  }
+
+  _setHidden(calendars, columns) {
+    this._hidden = calendars;
+    this._hiddenColumns = columns;
+    try {
+      if (calendars.length || columns.length) localStorage.setItem('hearthlike-hidden-calendars', JSON.stringify({ calendars, columns }));
+      else localStorage.removeItem('hearthlike-hidden-calendars');
+    } catch (e) {
+      // Private browsing: the filter just isn't remembered.
+    }
+    this._applyHidden();
+    this._renderFilter();
+    window.dispatchEvent(new CustomEvent('hearthlike-filter-changed'));
+  }
+
+  // The Day columns a calendar belongs to: each of its people, and its group.
+  _columnKeys(cal) {
+    if (cal.shared) return [];
+    const keys = [].concat(cal.person || []).filter(Boolean);
+    if (cal.group) keys.push('group:' + cal.group);
+    return keys;
+  }
+
+  _applyHidden() {
+    // Week and month have no columns: a calendar is hidden when it is, or when every column it is in is.
+    const hidden = this._calendars()
+      .filter((cal) => {
+        const keys = this._columnKeys(cal);
+        return this._hidden.includes(cal.entity) || (keys.length > 0 && keys.every((k) => this._hiddenColumns.includes(k)));
+      })
+      .map((cal) => cal.entity);
+    if (this._dayCard) this._dayCard.setHidden(this._hidden, this._hiddenColumns);
+    if (this._weekCard) this._weekCard.hiddenCalendars = hidden;
+    if (this._monthCard) this._monthCard.hiddenCalendars = hidden;
+    const btn = this.shadowRoot && this.shadowRoot.getElementById('filter-btn');
+    if (btn) btn.classList.toggle('on', this._hidden.length > 0 || this._hiddenColumns.length > 0);
+  }
+
+  // The filter's groups: people in the "people" order, other people, then named groups. Each lists its calendars
+  // (a calendar with several people is under each). Calendars with no person or group, and shared ones, are "loose".
+  _filterGroups() {
+    const people = Array.isArray(this._config.people) ? this._config.people : [];
+    const loose = [];
+    const byKey = new Map();
+    this._calendars().forEach((cal) => {
+      const keys = this._columnKeys(cal);
+      if (!keys.length) loose.push(cal);
+      keys.forEach((key) => {
+        if (!byKey.has(key)) byKey.set(key, []);
+        byKey.get(key).push(cal);
+      });
+    });
+    const rank = (key) => {
+      if (key.startsWith('group:')) return 1e6;
+      const i = people.findIndex((p) => p && p.entity === key);
+      return i < 0 ? 1e3 : i;
+    };
+    const groups = [...byKey.keys()].sort((a, b) => rank(a) - rank(b)).map((key) => {
+      if (key.startsWith('group:')) return { key, name: key.slice(6), photo: '', calendars: byKey.get(key) };
+      const p = people.find((x) => x && x.entity === key);
+      const st = this._hass && this._hass.states[key];
+      return {
+        key,
+        name: (p && p.name) || this._friendlyName(key),
+        photo: (st && st.attributes && st.attributes.entity_picture) || '',
+        calendars: byKey.get(key),
+      };
+    });
+    return { loose, groups };
+  }
+
+  // Hides or shows a person's column and events (used by the dashboard's people badges).
+  togglePerson(person) {
+    if (!this._filterGroups().groups.some((g) => g.key === person)) return;
+    this._setHidden(this._hidden, this._hiddenColumns.includes(person) ? this._hiddenColumns.filter((k) => k !== person) : [...this._hiddenColumns, person]);
+  }
+
+  isPersonHidden(person) {
+    return (this._hiddenColumns || []).includes(person);
+  }
+
+  _renderFilter() {
+    const panel = this.shadowRoot && this.shadowRoot.getElementById('filter-panel');
+    if (!panel || panel.hidden) return;
+    const { loose, groups } = this._filterGroups();
+    const row = (cal, column) => `
+      <label class="fp-row${column ? ' fp-indent' : ''}${column && this._hiddenColumns.includes(column) ? ' fp-dim' : ''}"><input type="checkbox" data-entity="${this._esc(cal.entity)}" ${this._hidden.includes(cal.entity) ? '' : 'checked'} ${column && this._hiddenColumns.includes(column) ? 'disabled' : ''}>
+        <span class="fp-swatch" style="background:${this._esc(cal.color || '#378ADD')}"></span>
+        <span class="fp-name">${this._esc(cal.name || this._friendlyName(cal.entity))}</span></label>`;
+    const any = this._hidden.length > 0 || this._hiddenColumns.length > 0;
+    panel.innerHTML = `
+      <div class="fp-head"><span>Calendars</span><button class="fp-reset" id="fp-reset" ${any ? '' : 'disabled'}>Reset</button></div>
+      ${loose.map((c) => row(c)).join('')}
+      ${groups.map((g) => `
+        <label class="fp-row fp-person"><input type="checkbox" data-column="${this._esc(g.key)}" ${this._hiddenColumns.includes(g.key) ? '' : 'checked'}>
+          ${g.photo ? `<img class="fp-photo" src="${this._esc(g.photo)}" alt="">` : ''}<span class="fp-name">${this._esc(g.name)}</span></label>
+        ${g.calendars.map((c) => row(c, g.key)).join('')}`).join('')}
+      ${loose.length || groups.length ? '' : '<div class="fp-empty">No calendars</div>'}`;
+    panel.querySelectorAll('input[data-column]').forEach((box) => {
+      box.addEventListener('change', () => {
+        const key = box.dataset.column;
+        this._setHidden(this._hidden, box.checked ? this._hiddenColumns.filter((k) => k !== key) : [...this._hiddenColumns, key]);
+      });
+    });
+    panel.querySelectorAll('input[data-entity]').forEach((box) => {
+      box.addEventListener('change', () => {
+        const entity = box.dataset.entity;
+        this._setHidden(box.checked ? this._hidden.filter((e) => e !== entity) : [...this._hidden, entity], this._hiddenColumns);
+      });
+    });
+    panel.querySelector('#fp-reset').addEventListener('click', () => this._setHidden([], []));
+  }
+
+  _toggleFilter(open) {
+    const panel = this.shadowRoot.getElementById('filter-panel');
+    panel.hidden = open === undefined ? !panel.hidden : !open;
+    this._renderFilter();
   }
 
   _closeAddDialog() {
@@ -397,6 +532,49 @@ class HearthlikeCalendarCard extends HTMLElement {
           color: var(--primary-text-color, #fff);
           border-bottom-color: var(--primary-color, #03a9f4);
         }
+        .filter-btn {
+          flex: 0 0 auto;
+          width: clamp(34px, 5.5vmin, 48px);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background: none;
+          border: none;
+          color: var(--secondary-text-color, rgba(255, 255, 255, 0.55));
+          cursor: pointer;
+          position: relative;
+        }
+        .filter-btn.on { color: var(--primary-color, #03a9f4); }
+        .filter-btn.on::after { content: ''; position: absolute; top: 25%; right: 22%; width: 7px; height: 7px; border-radius: 50%; background: var(--primary-color, #03a9f4); }
+        .filter-panel {
+          position: absolute;
+          top: clamp(34px, 5.5vmin, 48px);
+          right: 8px;
+          z-index: 20;
+          min-width: 220px;
+          max-width: calc(100% - 16px);
+          max-height: 70%;
+          overflow-y: auto;
+          box-sizing: border-box;
+          padding: 8px 12px 10px;
+          border-radius: 8px;
+          background: var(--card-background-color, #1c1c1c);
+          color: var(--primary-text-color);
+          border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+        }
+        .filter-panel[hidden] { display: none; }
+        .fp-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; padding: 2px 0 6px; }
+        .fp-reset { background: none; border: none; font: inherit; font-size: 13px; color: var(--primary-color, #03a9f4); cursor: pointer; padding: 2px 4px; }
+        .fp-reset:disabled { opacity: 0.4; cursor: default; }
+        .fp-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 14px; cursor: pointer; }
+        .fp-indent { padding-left: 22px; }
+        .fp-person { font-weight: 600; border-top: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3)); margin-top: 4px; padding-top: 10px; }
+        .fp-dim { opacity: 0.45; }
+        .fp-swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+        .fp-photo { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; }
+        .fp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .fp-empty { font-size: 13px; color: var(--secondary-text-color); padding: 6px 0; }
         .panes {
           position: relative;
           flex: 1 1 auto;
@@ -451,7 +629,9 @@ class HearthlikeCalendarCard extends HTMLElement {
           <div class="tab" data-tab="day">Day</div>
           <div class="tab" data-tab="week">Weekly</div>
           <div class="tab" data-tab="month">Monthly</div>
+          <button class="filter-btn" id="filter-btn" aria-label="Filter calendars" title="Filter calendars"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 13h12v-2H6M3 6v2h18V6M10 18h4v-2h-4z"/></svg></button>
         </div>
+        <div class="filter-panel" id="filter-panel" hidden></div>
         <div class="panes">
           <div class="pane" data-pane="day"></div>
           <div class="pane" data-pane="week"></div>
@@ -472,6 +652,18 @@ class HearthlikeCalendarCard extends HTMLElement {
       el.addEventListener('click', () => this._setActiveTab(el.dataset.tab));
     });
     this.shadowRoot.getElementById('fab-btn').addEventListener('click', () => this._openAddDialog());
+    this.shadowRoot.getElementById('filter-btn').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this._toggleFilter();
+    });
+    // Touching anywhere else closes the filter.
+    this.shadowRoot.addEventListener('pointerdown', (ev) => {
+      const path = ev.composedPath();
+      const panel = this.shadowRoot.getElementById('filter-panel');
+      if (!panel.hidden && !path.includes(panel) && !path.includes(this.shadowRoot.getElementById('filter-btn'))) panel.hidden = true;
+    });
+    this._loadHidden();
+    this._applyHidden();
     ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((type) => {
       this.shadowRoot.addEventListener(type, () => this._noteActivity(), { capture: true, passive: true });
     });
@@ -492,9 +684,12 @@ class HearthlikeCalendarCard extends HTMLElement {
       const day = this._config.day || {};
       const week = this._config.week || {};
       const month = this._config.month || {};
-      this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day });
-      this._weekCard.setConfig({ type: 'custom:hearthlike-week-card', ...week });
-      this._monthCard.setConfig({ type: 'custom:hearthlike-month-card', ...month });
+      // Every view gets the one list of calendars (and the week start) from here.
+      const shared = { calendars: this._config.calendars };
+      const weekStart = { week_start: this._config.week_start };
+      this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day, ...shared, people: this._config.people });
+      this._weekCard.setConfig({ type: 'custom:hearthlike-week-card', ...week, ...shared, ...weekStart });
+      this._monthCard.setConfig({ type: 'custom:hearthlike-month-card', ...month, ...shared, ...weekStart });
     }
     this._setActiveTab(this._activeTab);
     if (this._hass) {
@@ -520,25 +715,27 @@ class HearthlikeCalendarCard extends HTMLElement {
 }
 if (!customElements.get('hearthlike-calendar-card')) customElements.define('hearthlike-calendar-card', HearthlikeCalendarCard);
 
+// Visual editor for hearthlike-calendar-card: People | Calendars | Views tabs. The dashboard card's editor shows
+// the Calendars and Views parts in its own tabs by setting `section` ('calendars' or 'views'): then there are no tabs here.
 class HearthlikeCalendarCardEditor extends HTMLElement {
   setConfig(config) {
     this._config = config || {};
-    this._activeTab = this._activeTab || 'day';
+    this._activeTab = this._activeTab || 'calendars';
     if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
     this._render();
   }
 
   set hass(hass) {
-    const first = !this._hass;
     this._hass = hass;
-    // The Add Event pickers need hass to render, and it can arrive after setConfig.
-    if (first && hass && this._built) this._renderFabPane();
-    if (this._dayEditor) this._dayEditor.hass = hass;
+    if (this._calendarsEditor) this._calendarsEditor.hass = hass;
     if (this._weekEditor) this._weekEditor.hass = hass;
     if (this._monthEditor) this._monthEditor.hass = hass;
-    this.shadowRoot?.querySelectorAll('ha-entity-picker').forEach((el) => {
-      el.hass = hass;
-    });
+    if (this._built) this._renderPeople();
+  }
+
+  set section(section) {
+    this._section = section || '';
+    if (this._built) this._setActiveTab(this._activeTab);
   }
 
   connectedCallback() {
@@ -555,39 +752,6 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
     );
   }
 
-  _updateFabCalendar(idx, entity) {
-    const calendars = ((this._config.fab && this._config.fab.calendars) || []).slice();
-    calendars[idx] = entity;
-    this._config = { ...this._config, fab: { ...this._config.fab, calendars } };
-    this._emitChange();
-  }
-
-  _moveFabCalendar(idx, delta) {
-    const calendars = ((this._config.fab && this._config.fab.calendars) || []).slice();
-    const to = idx + delta;
-    if (to < 0 || to >= calendars.length) return;
-    [calendars[idx], calendars[to]] = [calendars[to], calendars[idx]];
-    this._config = { ...this._config, fab: { ...this._config.fab, calendars } };
-    this._emitChange();
-    this._renderFabPane();
-  }
-
-  _addFabCalendar() {
-    const calendars = ((this._config.fab && this._config.fab.calendars) || []).slice();
-    calendars.push('');
-    this._config = { ...this._config, fab: { ...this._config.fab, calendars } };
-    this._emitChange();
-    this._renderFabPane();
-  }
-
-  _removeFabCalendar(idx) {
-    const calendars = ((this._config.fab && this._config.fab.calendars) || []).slice();
-    calendars.splice(idx, 1);
-    this._config = { ...this._config, fab: { ...this._config.fab, calendars } };
-    this._emitChange();
-    this._renderFabPane();
-  }
-
   _ensureBuilt() {
     if (this._built) return;
     this._built = true;
@@ -598,6 +762,7 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
           margin-bottom: 12px;
           border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
         }
+        .tab-bar[hidden] { display: none; }
         .tab {
           flex: 1;
           text-align: center;
@@ -615,32 +780,24 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
         .pane { display: none; }
         .pane.active { display: block; }
         .fde-wrap { display:flex; flex-direction:column; gap:10px; padding:8px 0; }
-        .fde-rows { display:flex; flex-direction:column; gap:10px; }
-        .fde-rows:empty { display:none; }
-        .fde-empty { font-size:13px; color:var(--secondary-text-color); }
-        .fde-row { display:flex; align-items:center; gap:8px; }
-        .fde-row ha-entity-picker { flex:1; }
-        .fde-move { background:none; border:none; color:var(--secondary-text-color); font-size:16px; cursor:pointer; padding:4px 6px; }
-        .fde-move:disabled { opacity:0.3; cursor:default; }
-        .fde-remove { background:none; border:none; color:var(--secondary-text-color); font-size:16px; cursor:pointer; padding:4px 8px; }
-        .fde-remove:hover { color:#e24b4a; }
-        .fde-add { align-self:flex-start; font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border-radius:6px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #14b8a6); cursor:pointer; }
         .vw-field { display:flex; flex-direction:column; gap:6px; font-size:14px; color:var(--primary-text-color); }
         .vw-field select, .vw-field input { font:inherit; padding:8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); box-sizing:border-box; width:100%; }
         .fde-hint { font-size:12px; color:var(--secondary-text-color); }
+        .fde-head { font-size:13px; font-weight:600; color:var(--primary-text-color); padding-top:10px; border-top:1px solid var(--divider-color); }
       </style>
       <div class="tab-bar">
-        <div class="tab" data-tab="day">Day</div>
-        <div class="tab" data-tab="week">Weekly</div>
-        <div class="tab" data-tab="month">Monthly</div>
-        <div class="tab" data-tab="fab">Add Event</div>
-        <div class="tab" data-tab="view">View</div>
+        <div class="tab" data-tab="people">People</div>
+        <div class="tab" data-tab="calendars">Calendars</div>
+        <div class="tab" data-tab="views">Views</div>
       </div>
-      <div class="pane" data-pane="day"></div>
-      <div class="pane" data-pane="week"></div>
-      <div class="pane" data-pane="month"></div>
-      <div class="pane" data-pane="fab"></div>
-      <div class="pane" data-pane="view">
+      <div class="pane" data-pane="people">
+        <div class="fde-wrap">
+          <div class="fde-hint">The people whose Day columns come first, in this order. Calendars are linked to people in the Calendars tab. Leave empty to order the columns as the calendars appear.</div>
+          <span class="people-slot"></span>
+        </div>
+      </div>
+      <div class="pane" data-pane="calendars"><hearthlike-calendars-editor></hearthlike-calendars-editor></div>
+      <div class="pane" data-pane="views">
         <div class="fde-wrap">
           <label class="vw-field">Show this view first
             <select id="vw-default">
@@ -653,32 +810,48 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
             <input type="number" id="vw-idle" min="0" step="1" placeholder="0 = never">
           </label>
           <div class="fde-hint">The first view is used on page load. With an idle time set, the card goes back to it, and to today's date, once nobody has touched it for that long.</div>
+          <label class="vw-field">Week starts on
+            <select id="vw-weekstart">
+              <option value="">Sunday (default)</option>
+              <option value="monday">Monday</option>
+              <option value="saturday">Saturday</option>
+            </select>
+          </label>
+          <div class="fde-head">Weekly view</div>
+          <div id="vw-week"></div>
+          <div class="fde-head">Monthly view</div>
+          <div id="vw-month"></div>
         </div>
       </div>
     `;
-    this._dayEditor = document.createElement('hearthlike-day-card-editor');
+    this._calendarsEditor = this.shadowRoot.querySelector('hearthlike-calendars-editor');
     this._weekEditor = document.createElement('hearthlike-week-card-editor');
     this._monthEditor = document.createElement('hearthlike-month-card-editor');
-    this.shadowRoot.querySelector('[data-pane="day"]').appendChild(this._dayEditor);
-    this.shadowRoot.querySelector('[data-pane="week"]').appendChild(this._weekEditor);
-    this.shadowRoot.querySelector('[data-pane="month"]').appendChild(this._monthEditor);
+    // Their calendars and week start are edited once, in the Calendars tab and above.
+    this._weekEditor.embedded = true;
+    this._monthEditor.embedded = true;
+    this.shadowRoot.getElementById('vw-week').appendChild(this._weekEditor);
+    this.shadowRoot.getElementById('vw-month').appendChild(this._monthEditor);
     this.shadowRoot.querySelectorAll('.tab').forEach((el) => {
       el.addEventListener('click', () => this._setActiveTab(el.dataset.tab));
     });
-    const setView = () => {
+    const setOption = (key, value) => {
       const cfg = { ...this._config };
-      const def = this.shadowRoot.getElementById('vw-default').value;
-      const idle = Number(this.shadowRoot.getElementById('vw-idle').value);
-      if (def === 'day') delete cfg.default_view; else cfg.default_view = def;
-      if (idle > 0) cfg.idle_timeout = idle; else delete cfg.idle_timeout;
+      if (value) cfg[key] = value; else delete cfg[key];
       this._config = cfg;
       this._emitChange();
     };
+    const setView = () => {
+      const def = this.shadowRoot.getElementById('vw-default').value;
+      setOption('default_view', def === 'day' ? '' : def);
+      setOption('idle_timeout', Number(this.shadowRoot.getElementById('vw-idle').value) || '');
+    };
     this.shadowRoot.getElementById('vw-default').addEventListener('change', setView);
     this.shadowRoot.getElementById('vw-idle').addEventListener('input', setView);
-    this._dayEditor.addEventListener('config-changed', (ev) => {
+    this.shadowRoot.getElementById('vw-weekstart').addEventListener('change', (ev) => setOption('week_start', ev.target.value));
+    this._calendarsEditor.addEventListener('calendars-changed', (ev) => {
       ev.stopPropagation();
-      this._updateSection('day', ev.detail.config);
+      setOption('calendars', ev.detail.value.length ? ev.detail.value : '');
     });
     this._weekEditor.addEventListener('config-changed', (ev) => {
       ev.stopPropagation();
@@ -688,69 +861,31 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
       ev.stopPropagation();
       this._updateSection('month', ev.detail.config);
     });
+    this._setOption = setOption;
   }
 
-  // Rows are added, removed and updated in place, so the edit dialog keeps its scroll position.
-  _renderFabPane() {
-    const pane = this.shadowRoot.querySelector('[data-pane="fab"]');
-    if (!this._fabRows) this._buildFabPane(pane);
-    const calendars = (this._config.fab && this._config.fab.calendars) || [];
-    const rows = this._fabRows;
-    while (rows.children.length > calendars.length) rows.lastElementChild.remove();
-    while (rows.children.length < calendars.length) rows.appendChild(this._createFabRow(rows.children.length));
-    pane.querySelector('.fde-empty').hidden = calendars.length > 0;
-    calendars.forEach((entity, idx) => {
-      const row = rows.children[idx];
-      row.querySelector('.fde-up').disabled = idx === 0;
-      row.querySelector('.fde-down').disabled = idx === calendars.length - 1;
-      if (!this._hass) return;
-      const picker = row.querySelector('.fde-picker') || this._createFabPicker(row, idx);
-      if (picker.value !== (entity || '')) picker.value = entity || '';
-    });
-  }
-
-  _buildFabPane(pane) {
-    pane.innerHTML = `
-      <div class="fde-wrap">
-        <div class="fde-hint">Leave this list empty to let the Add Event button offer every calendar known to Home Assistant. Add rows to restrict it to specific calendars; use the arrows to set the order they appear in.</div>
-        <div class="fde-rows"></div>
-        <div class="fde-empty">No calendars configured — Add Event will auto-discover every calendar.</div>
-        <button class="fde-add" id="fde-add">+ Add calendar</button>
-      </div>
-    `;
-    this._fabRows = pane.querySelector('.fde-rows');
-    pane.querySelector('#fde-add').addEventListener('click', () => this._addFabCalendar());
-  }
-
-  // A row keeps its position for as long as it exists, so its listeners can hold the calendar index.
-  _createFabRow(idx) {
-    const row = document.createElement('div');
-    row.className = 'fde-row';
-    row.setAttribute('data-idx', idx);
-    row.innerHTML = `
-      <button class="fde-move fde-up" data-idx="${idx}" title="Move up">&#9650;</button>
-      <button class="fde-move fde-down" data-idx="${idx}" title="Move down">&#9660;</button>
-      <button class="fde-remove" data-idx="${idx}" title="Remove calendar">&#10005;</button>`;
-    row.querySelector('.fde-up').addEventListener('click', () => this._moveFabCalendar(idx, -1));
-    row.querySelector('.fde-down').addEventListener('click', () => this._moveFabCalendar(idx, 1));
-    row.querySelector('.fde-remove').addEventListener('click', () => this._removeFabCalendar(idx));
-    return row;
-  }
-
-  _createFabPicker(row, idx) {
-    const picker = document.createElement('ha-entity-picker');
-    picker.className = 'fde-picker';
-    picker.setAttribute('data-idx', idx);
-    picker.hass = this._hass;
-    picker.includeDomains = ['calendar'];
-    picker.label = 'Calendar';
-    picker.allowCustomEntity = true;
-    picker.addEventListener('value-changed', (ev) => {
-      picker.value = ev.detail.value || '';
-      this._updateFabCalendar(idx, ev.detail.value || '');
-    });
-    row.prepend(picker);
-    return picker;
+  // People are picked as a list; each keeps any other settings it already has (such as a name).
+  _renderPeople() {
+    if (!this._hass) return;
+    const people = (this._config.people || []).filter((p) => p && p.entity);
+    let picker = this._peoplePicker;
+    if (!picker) {
+      picker = document.createElement('ha-selector');
+      picker.hass = this._hass;
+      // ha-entity-picker has no multi-select; ha-selector renders HA's multi-entity picker.
+      picker.selector = { entity: { multiple: true, domain: 'person' } };
+      picker.label = 'People';
+      picker.addEventListener('value-changed', (ev) => {
+        const entities = ev.detail.value || [];
+        const existing = this._config.people || [];
+        picker.value = entities;
+        this._setOption('people', entities.length ? entities.map((e) => existing.find((p) => p && p.entity === e) || { entity: e }) : '');
+      });
+      this.shadowRoot.querySelector('.people-slot').replaceWith(picker);
+      this._peoplePicker = picker;
+    }
+    const entities = people.map((p) => p.entity);
+    if (JSON.stringify(picker.value || []) !== JSON.stringify(entities)) picker.value = entities;
   }
 
   _updateSection(section, subConfig) {
@@ -762,18 +897,10 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
 
   _render() {
     this._ensureBuilt();
-    const day = { type: 'custom:hearthlike-day-card', ...(this._config.day || {}) };
-    const week = { type: 'custom:hearthlike-week-card', ...(this._config.week || {}) };
-    const month = { type: 'custom:hearthlike-month-card', ...(this._config.month || {}) };
-    this._dayEditor.setConfig(day);
-    this._weekEditor.setConfig(week);
-    this._monthEditor.setConfig(month);
-    if (this._hass) {
-      this._dayEditor.hass = this._hass;
-      this._weekEditor.hass = this._hass;
-      this._monthEditor.hass = this._hass;
-    }
-    this._renderFabPane();
+    this._calendarsEditor.value = this._config.calendars || [];
+    if (this._hass) this.hass = this._hass;
+    this._weekEditor.setConfig({ type: 'custom:hearthlike-week-card', ...(this._config.week || {}) });
+    this._monthEditor.setConfig({ type: 'custom:hearthlike-month-card', ...(this._config.month || {}) });
     // Only touch the view fields when they differ, so typing in them keeps focus.
     const def = this.shadowRoot.getElementById('vw-default');
     const wantDef = this._config.default_view || 'day';
@@ -781,16 +908,21 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
     const idle = this.shadowRoot.getElementById('vw-idle');
     const wantIdle = this._config.idle_timeout ? String(this._config.idle_timeout) : '';
     if (idle.value !== wantIdle && this.shadowRoot.activeElement !== idle) idle.value = wantIdle;
+    this.shadowRoot.getElementById('vw-weekstart').value = this._config.week_start || '';
+    this._renderPeople();
     this._setActiveTab(this._activeTab);
   }
 
   _setActiveTab(tab) {
     this._activeTab = tab;
+    // As a section of the dashboard editor there is just the one pane, and no tab bar.
+    const shown = this._section || tab;
+    this.shadowRoot.querySelector('.tab-bar').hidden = !!this._section;
     this.shadowRoot.querySelectorAll('.tab').forEach((el) => {
-      el.classList.toggle('active', el.dataset.tab === tab);
+      el.classList.toggle('active', el.dataset.tab === shown);
     });
     this.shadowRoot.querySelectorAll('.pane').forEach((el) => {
-      el.classList.toggle('active', el.dataset.pane === tab);
+      el.classList.toggle('active', el.dataset.pane === shown);
     });
   }
 }

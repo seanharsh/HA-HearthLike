@@ -18,26 +18,23 @@ views:
         people:
           - entity: person.alex
             color: "#b82d3d"
+            tap_action:          # optional; default does nothing
+              action: toggle-events   # show or hide this person's events in the calendar (toggle-events | more-info | none)
           - entity: person.sam
             color: "#1badf8"
         calendar:                # same options as hearthlike-calendar-card below
-          day:
-            visible_hours: 10
-            columns:
-              - name: Family
-                color: "#378ADD"
-                entities: [calendar.family]
+          calendars:             # listed once, used by every view (see the Calendar view below)
+            - entity: calendar.family
+              color: "#378ADD"
+              shared: true
+            - entity: calendar.alex
+              color: "#b82d3d"
+              person: person.alex
           week:
             layout: list       # list (default) | grid (hourly)
             weeks: 13          # list only: how many weeks can be scrolled through
-            calendars:
-              - entity: calendar.family
-                color: "#378ADD"
           month:
             layout: dots       # dots (default) | events (event boxes in each day)
-            calendars:
-              - entity: calendar.family
-                color: "#378ADD"
         buttons:
           - entity: light.family_room
           - entity: light.kitchen
@@ -45,7 +42,7 @@ views:
           - entity: switch.tv
             show_state: true
 
-  # All-in-one: Day / Weekly / Monthly tabs plus a floating "+" add-event button.
+  # All-in-one: Day / Weekly / Monthly tabs plus a floating "+" add-event button and a filter button.
   - title: Calendar
     path: calendar
     panel: true
@@ -53,31 +50,38 @@ views:
       - type: custom:hearthlike-calendar-card
         default_view: day        # day | week | month
         idle_timeout: 120        # seconds of inactivity before returning to default_view and today (0 = off)
-        day:
-          columns:               # one column per person
-            - name: Family
-              color: "#378ADD"
-              entities: [calendar.family]
-              icon: mdi:home           # optional small icon before event titles (see README)
-            - name: Kids
-              color: "#E67E22"
-              entities: [calendar.kids]
+        week_start: sunday       # sunday (default) | monday | saturday
+        # Calendars are listed once. Leave the list out to show every calendar in Home Assistant.
+        calendars:
+          - entity: calendar.family
+            name: Family          # optional, defaults to the calendar's own name
+            color: "#378ADD"
+            icon: mdi:home        # optional small icon before event titles (see README)
+            shared: true          # shown in every Day column
+          - entity: calendar.alex
+            color: "#b82d3d"
+            person: person.alex   # in Alex's Day column (with name and photo) and filter group
+          - entity: calendar.sam
+            color: "#1badf8"
+            person: person.sam
+          - entity: calendar.soccer
+            color: "#27AE60"
+            person: [person.alex, person.sam]   # in both columns
+          - entity: calendar.pets
+            color: "#8E44AD"
+            group: Pets           # a column that is not a person
+        people:                  # optional: the order of the Day columns
+          - entity: person.alex
+          - entity: person.sam
+        day:                     # options for one view only
+          hour_start: 0
+          hour_end: 24
         week:
-          calendars:
-            - entity: calendar.family
-              color: "#378ADD"
-            - entity: calendar.kids
-              color: "#E67E22"
+          layout: list
         month:
-          calendars:
-            - entity: calendar.family
-              color: "#378ADD"
-            - entity: calendar.kids
-              color: "#E67E22"
-        fab:
-          calendars: [calendar.family, calendar.kids]   # omit to offer every calendar
+          layout: dots
 
-  # The same views as separate cards.
+  # The same views as separate cards. They take the same `calendars` list.
   - title: Day
     path: day
     panel: true
@@ -85,11 +89,13 @@ views:
       - type: custom:hearthlike-day-card
         hour_start: 0
         hour_end: 24
-        visible_hours: 10
-        columns:
-          - name: Family
+        calendars:
+          - entity: calendar.family
             color: "#378ADD"
-            entities: [calendar.family]
+            shared: true
+          - entity: calendar.alex
+            color: "#b82d3d"
+            person: person.alex
 
   - title: Week
     path: week

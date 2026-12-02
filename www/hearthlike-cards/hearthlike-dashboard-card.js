@@ -24,11 +24,12 @@
 //   - entity: person.riley
 //     name: Riley                   # optional, defaults to the entity's friendly name
 //     color: "#b82d3d"             # ring and name colour
-// calendar:                        # passed straight to hearthlike-calendar-card
-//   day: { columns: [...] }
-//   week: { calendars: [...] }
-//   month: { calendars: [...] }
-//   fab: { calendars: [...] }
+//     tap_action:                  # optional; what tapping the person does (default: nothing)
+//       action: toggle-events      # toggle-events (show or hide this person's events in the calendar) | more-info | none
+// calendar:                        # passed straight to hearthlike-calendar-card, which lists the calendars once
+//   calendars:                     #   (entity, name, color, icon, person, shared); the people above are shared with it
+//     - entity: calendar.family
+//       person: person.riley
 // buttons:
 //   - entity: light.family_room
 //     name: Family Room            # optional
@@ -49,7 +50,7 @@
 //     calendar, buttons, button, button-on/off/unavailable, button-icon, button-name, button-state)
 //
 // Use it on a view with `panel: true` so it can take the full height.
-// Everything above can be set from the dashboard's visual editor (General / People / Calendar / Buttons tabs).
+// Everything above can be set from the dashboard's visual editor (General / People / Calendars / Views / Buttons tabs).
 
 class HearthlikeDashboardCard extends HTMLElement {
   static getConfigElement() {
@@ -64,7 +65,7 @@ class HearthlikeDashboardCard extends HTMLElement {
       clock: { military: false },
       people: [],
       buttons: [],
-      calendar: { day: { columns: [] }, week: { calendars: [] }, month: { calendars: [] }, fab: { calendars: [] } },
+      calendar: {},
     };
   }
 
@@ -102,11 +103,15 @@ class HearthlikeDashboardCard extends HTMLElement {
   connectedCallback() {
     if (this._config && !this._built) this._build();
     this._startClock();
+    // The calendar's filter changed (here or in its own panel): dim the people whose events are hidden.
+    if (!this._onFilter) this._onFilter = () => this._updatePeople();
+    window.addEventListener('hearthlike-filter-changed', this._onFilter);
   }
 
   disconnectedCallback() {
     clearInterval(this._clockTimer);
     this._clockTimer = null;
+    if (this._onFilter) window.removeEventListener('hearthlike-filter-changed', this._onFilter);
   }
 
   _esc(s) {
@@ -142,6 +147,8 @@ class HearthlikeDashboardCard extends HTMLElement {
         .people { display: flex; justify-content: space-evenly; align-items: flex-start; flex: none;
                   gap: var(--hearthlike-people-gap, 8px);
                   padding: var(--hearthlike-people-padding, clamp(6px, 3.45vmin, 30px) min(80px, 5.6vw) clamp(6px, 4.7vmin, 41px)); }
+        .person.tappable { cursor: pointer; }
+        .person.hidden-events .avatar, .person.hidden-events .pname { opacity: 0.35; }
         .person { display: flex; flex-direction: column; align-items: center; gap: clamp(4px, 1.25vmin, 11px); min-width: 0; flex: 1 1 0; }
         .avatar { position: relative; flex: none; box-sizing: border-box; border-radius: 50%;
                   width: var(--hearthlike-avatar-size, clamp(56px, 14vmin, 122px));
@@ -191,6 +198,13 @@ class HearthlikeDashboardCard extends HTMLElement {
     }
     this._elClock = root.querySelector('.clock');
     this._elPeople = root.querySelector('.people');
+    if (this._elPeople) {
+      this._elPeople.addEventListener('click', (e) => {
+        const el = e.target.closest('.person[data-entity]');
+        const person = el && this._config.people.find((p) => p && p.entity === el.dataset.entity);
+        if (person) this._runAction(person.tap_action || {}, 'none', person.entity);
+      });
+    }
     this._elButtons = root.querySelector('.buttons');
     if (this._elButtons) {
       this._elButtons.addEventListener('click', (e) => {
@@ -204,13 +218,18 @@ class HearthlikeDashboardCard extends HTMLElement {
     this._update();
   }
 
-  // Runs the configured weather tap action; the default opens the weather entity's more-info popup.
   _weatherTap() {
-    const a = this._config.weather_tap_action || {};
-    const action = a.action || 'more-info';
+    this._runAction(this._config.weather_tap_action || {}, 'more-info', this._config.weather);
+  }
+
+  // Runs a tap action. `fallback` is the action used when none is configured, `entity` the one more-info opens.
+  _runAction(a, fallback, entity) {
+    const action = a.action || fallback;
     if (action === 'none') return;
-    if (action === 'more-info') {
-      const entityId = a.entity || this._config.weather;
+    if (action === 'toggle-events') {
+      if (this._calendar && this._calendar.togglePerson) this._calendar.togglePerson(entity);
+    } else if (action === 'more-info') {
+      const entityId = a.entity || entity;
       if (entityId) this.dispatchEvent(new CustomEvent('hass-more-info', { bubbles: true, composed: true, detail: { entityId } }));
     } else if (action === 'navigate') {
       if (!a.navigation_path) return;
@@ -228,7 +247,8 @@ class HearthlikeDashboardCard extends HTMLElement {
     const tag = 'hearthlike-calendar-card';
     const make = () => {
       const cal = document.createElement(tag);
-      cal.setConfig({ type: 'custom:' + tag, ...this._config.calendar });
+      // The people are shared with the calendar: they order its Day columns and filter.
+      cal.setConfig({ type: 'custom:' + tag, ...this._config.calendar, people: this._config.people });
       if (this._hass) cal.hass = this._hass;
       host.appendChild(cal);
       this._calendar = cal;
@@ -300,7 +320,9 @@ class HearthlikeDashboardCard extends HTMLElement {
       else if (state !== 'unknown' && state !== 'unavailable') badge = '<span class="badge" part="badge" style="--badge:var(--info-color, #039be5)"><ha-icon icon="mdi:map-marker"></ha-icon></span>';
       const face = pic ? `<img src="${this._esc(pic)}" alt="">` : this._esc(String(name).slice(0, 1).toUpperCase());
       const ring = p.color ? `--ring:${this._esc(p.color)};` : '';
-      return `<div class="person" part="person" style="${ring}"><div class="avatar" part="avatar">${face}${badge}</div><div class="pname" part="person-name">${this._esc(name)}</div></div>`;
+      const action = (p.tap_action && p.tap_action.action) || 'none';
+      const hidden = this._calendar && this._calendar.isPersonHidden && this._calendar.isPersonHidden(p.entity);
+      return `<div class="person${action !== 'none' ? ' tappable' : ''}${hidden ? ' hidden-events' : ''}" part="person" data-entity="${this._esc(p.entity)}" style="${ring}"><div class="avatar" part="avatar">${face}${badge}</div><div class="pname" part="person-name">${this._esc(name)}</div></div>`;
     }).join('');
     this._set('people', this._elPeople, html);
   }
@@ -336,7 +358,7 @@ class HearthlikeDashboardCardEditor extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    if (this._calEditor) this._calEditor.hass = hass;
+    (this._calEditors || []).forEach((ed) => { ed.hass = hass; });
     this.shadowRoot?.querySelectorAll('ha-entity-picker, hearthlike-icon-field').forEach((el) => { el.hass = hass; });
   }
 
@@ -414,6 +436,7 @@ class HearthlikeDashboardCardEditor extends HTMLElement {
         .row input[type=text] { flex: 1 1 120px; min-width: 0; font: inherit; padding: 8px; border-radius: 6px;
                                 border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); }
         .row input[type=color] { width: 40px; height: 36px; padding: 0; border: 1px solid var(--divider-color); border-radius: 6px; background: none; }
+        .row select { font: inherit; padding: 6px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); max-width: 100%; }
         .row label.chk { display: flex; align-items: center; gap: 4px; font-size: 14px; color: var(--primary-text-color); }
         .actions { margin-left: auto; display: flex; align-items: center; }
         .move:disabled { opacity: 0.3; cursor: default; }
@@ -426,32 +449,43 @@ class HearthlikeDashboardCardEditor extends HTMLElement {
         .field label.chk { display: flex; align-items: center; gap: 6px; font-size: 14px; }
         .field select, .field input[type=text] { font: inherit; padding: 8px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); box-sizing: border-box; width: 100%; }
         .field .bad { border-color: #e24b4a; }
+        details.adv summary { cursor: pointer; font-size: 14px; color: var(--primary-text-color); padding: 4px 0; }
+        details.adv textarea { margin-top: 8px; }
       </style>
       <div class="tab-bar">
         <div class="tab" data-tab="general">General</div>
         <div class="tab" data-tab="people">People</div>
-        <div class="tab" data-tab="calendar">Calendar</div>
+        <div class="tab" data-tab="calendars">Calendars</div>
+        <div class="tab" data-tab="views">Views</div>
         <div class="tab" data-tab="buttons">Buttons</div>
       </div>
       <div class="pane" data-pane="general"></div>
       <div class="pane" data-pane="people"></div>
-      <div class="pane" data-pane="calendar"></div>
+      <div class="pane" data-pane="calendars"></div>
+      <div class="pane" data-pane="views"></div>
       <div class="pane" data-pane="buttons"></div>`;
     this.shadowRoot.querySelectorAll('.tab').forEach((el) => {
       el.addEventListener('click', () => this._setTab(el.dataset.tab));
     });
+    // The calendar card's editor supplies the Calendars and Views tabs: one instance for each, with no tab bar of its own.
     const mountCal = () => {
-      this._calEditor = document.createElement('hearthlike-calendar-card-editor');
-      this._calEditor.addEventListener('config-changed', (ev) => {
-        ev.stopPropagation();
-        const cal = { ...ev.detail.config };
-        delete cal.type;
-        this._config = { ...this._config, calendar: cal };
-        this._emit();
+      this._calEditors = ['calendars', 'views'].map((section) => {
+        const ed = document.createElement('hearthlike-calendar-card-editor');
+        ed.section = section;
+        ed.addEventListener('config-changed', (ev) => {
+          ev.stopPropagation();
+          const cal = { ...ev.detail.config };
+          delete cal.type;
+          this._config = { ...this._config, calendar: cal };
+          this._emit();
+          // The other half shows the same config.
+          this._calEditors.forEach((other) => { if (other !== ed) other.setConfig({ type: 'custom:hearthlike-calendar-card', ...cal }); });
+        });
+        this.shadowRoot.querySelector(`[data-pane="${section}"]`).appendChild(ed);
+        if (this._hass) ed.hass = this._hass;
+        ed.setConfig({ type: 'custom:hearthlike-calendar-card', ...(this._config.calendar || {}) });
+        return ed;
       });
-      this.shadowRoot.querySelector('[data-pane="calendar"]').appendChild(this._calEditor);
-      if (this._hass) this._calEditor.hass = this._hass;
-      this._calEditor.setConfig({ type: 'custom:hearthlike-calendar-card', ...(this._config.calendar || {}) });
     };
     if (customElements.get('hearthlike-calendar-card-editor')) mountCal();
     else customElements.whenDefined('hearthlike-calendar-card-editor').then(mountCal);
@@ -496,11 +530,11 @@ class HearthlikeDashboardCardEditor extends HTMLElement {
           <label class="chk"><input type="checkbox" id="clock-mil" ${clock && clock.military ? 'checked' : ''} ${clock ? '' : 'disabled'}> 24-hour time</label>
           <label class="chk"><input type="checkbox" id="clock-sec" ${clock && clock.seconds ? 'checked' : ''} ${clock ? '' : 'disabled'}> Show seconds</label>
         </div>
-        <div class="field">
-          <label for="css">Custom CSS (optional)</label>
+        <details class="field adv" ${this._config.style ? 'open' : ''}>
+          <summary>Advanced: custom CSS</summary>
           <textarea id="css" rows="6" spellcheck="false" placeholder=".avatar { border-width: 5px; }&#10;.clock { color: orange; }">${this._esc(this._config.style || '')}</textarea>
           <div class="hint">Applied inside the card. Classes: .header .weather .clock .people .person .avatar .badge .pname .buttons .btn .bname. Variables: --hearthlike-avatar-size, --hearthlike-ring-width, --hearthlike-background and more (see the README).</div>
-        </div>
+        </details>
         <div class="hint">Use this card on a view set to Panel mode so it can fill the screen.</div>
       </div>`;
     pane.querySelector('#css').addEventListener('input', (ev) => this._setKey('style', ev.target.value.trim() ? ev.target.value : ''));
@@ -553,7 +587,11 @@ class HearthlikeDashboardCardEditor extends HTMLElement {
         <div class="picker-slot" data-idx="${idx}"></div>
         <input type="text" class="f-name" data-idx="${idx}" placeholder="Name (optional)" value="${this._esc(it.name || '')}">
         ${people
-          ? `<input type="color" class="f-color" data-idx="${idx}" title="Ring and name colour" value="${this._esc(/^#[0-9a-f]{6}$/i.test(it.color || '') ? it.color : '#378add')}">`
+          ? `<input type="color" class="f-color" data-idx="${idx}" title="Ring and name colour" value="${this._esc(/^#[0-9a-f]{6}$/i.test(it.color || '') ? it.color : '#378add')}">
+             <select class="f-tap" data-idx="${idx}" title="When tapped">
+               ${[['', 'Tap: do nothing'], ['toggle-events', 'Tap: show or hide events'], ['more-info', 'Tap: open the person popup']]
+                 .map(([v, l]) => `<option value="${v}" ${((it.tap_action && it.tap_action.action) || '') === v ? 'selected' : ''}>${l}</option>`).join('')}
+             </select>`
           : `<div class="icon-slot" data-idx="${idx}"></div>
              <label class="chk"><input type="checkbox" class="f-state" data-idx="${idx}" ${it.show_state ? 'checked' : ''}> Show state</label>`}
         <span class="actions">
@@ -576,6 +614,7 @@ class HearthlikeDashboardCardEditor extends HTMLElement {
         (v) => this._setItem(key, idx, 'entity', v)));
     });
     pane.querySelectorAll('.f-name').forEach((el) => el.addEventListener('input', () => this._setItem(key, Number(el.dataset.idx), 'name', el.value.trim())));
+    pane.querySelectorAll('.f-tap').forEach((el) => el.addEventListener('change', () => this._setItem(key, Number(el.dataset.idx), 'tap_action', el.value ? { action: el.value } : '')));
     pane.querySelectorAll('.f-color').forEach((el) => el.addEventListener('input', () => this._setItem(key, Number(el.dataset.idx), 'color', el.value)));
     // Buttons draw icons only, so no emoji row here.
     pane.querySelectorAll('.icon-slot').forEach((slot) => {
@@ -600,7 +639,7 @@ class HearthlikeDashboardCardEditor extends HTMLElement {
     this._renderGeneral();
     this._renderList('people');
     this._renderList('buttons');
-    if (this._calEditor) this._calEditor.setConfig({ type: 'custom:hearthlike-calendar-card', ...(this._config.calendar || {}) });
+    (this._calEditors || []).forEach((ed) => ed.setConfig({ type: 'custom:hearthlike-calendar-card', ...(this._config.calendar || {}) }));
     this._setTab(this._activeTab);
   }
 

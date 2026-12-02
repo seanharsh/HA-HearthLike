@@ -28,18 +28,55 @@ The day, week and month cards on their own:
 
 | Card | What it does |
 |---|---|
-| Day (`hearthlike-day-card`) | One day, one column per calendar |
+| Day (`hearthlike-day-card`) | One day, one column per person (or per calendar) |
 | Week (`hearthlike-week-card`) | Day list over several weeks, or an hourly week grid with all-day row and now-line |
 | Month (`hearthlike-month-card`) | Month grid with colored dots and the selected day's events, or event boxes in each day |
 | Add event button (`hearthlike-fab-card`) | Floating "+" that creates a calendar event |
 | Calendar (`hearthlike-calendar-card`) | Day / Week / Month in a single card with the add button built in |
 | Dashboard (`hearthlike-dashboard-card`) | All-in-one wall display for a panel view: weather + clock, people badges, the calendar, and quick toggle buttons |
 
+## Calendars
+
+List your calendars once; every view (and the add-event button) uses the list. Leave it out to show every
+calendar in Home Assistant. It is also in the visual editor's Calendars tab: each calendar is one collapsed line, and
+tapping it opens its color, icon and where it shows (its own column, specific people, a group, or every column). **Add all
+Home Assistant calendars** fills the list in one click.
+
+```yaml
+type: custom:hearthlike-calendar-card
+calendars:
+  - entity: calendar.family
+    name: Family            # optional, defaults to the calendar's own name
+    color: "#378ADD"
+    icon: mdi:home          # optional, see Event icons
+    shared: true            # optional: shown in every Day column
+  - entity: calendar.alex
+    color: "#b82d3d"
+    person: person.alex     # optional: in Alex's Day column (name and photo) and filter group
+  - entity: calendar.soccer
+    person: [person.alex, person.sam]   # a list puts it in each person's column
+  - entity: calendar.pets
+    group: Pets             # optional: a column and filter group that is not a person
+people:                     # optional: the order of the Day columns
+  - entity: person.alex
+week_start: monday          # sunday (default) | monday | saturday
+```
+
+- **Day columns:** one per person (all of that person's calendars together), one per `group` name, and one per
+  calendar that has neither. People come first, in the `people` order, then groups. A calendar can list several
+  people and then shows in each of their columns. A `shared` calendar has no column of its own and shows in every column.
+- **Filter:** the button at the right of the tab bar lists the calendars, grouped by person or group, with a tick box for
+  each. Unticking a person or group hides that Day column; unticking a calendar hides it everywhere. In the week and
+  month views a calendar with people or a group is hidden once all of its people and groups are. Nothing is reloaded. The choice is kept in the browser; Reset shows
+  everything again.
+- `hearthlike-day-card`, `hearthlike-week-card` and `hearthlike-month-card` take the same `calendars` list on their
+  own (the day card also takes `people`). The dashboard card passes its `people` to the calendar.
+
 ## Default view and idle reset
 
 `hearthlike-calendar-card` shows the Day tab first. Pick another with `default_view`, and set `idle_timeout` (seconds)
 to have the card go back to that view, and to today's date, after nobody has touched it for that long (handy on a
-wall display). Both are in the visual editor's View tab.
+wall display). Both are in the visual editor's Views tab.
 
 ```yaml
 type: custom:hearthlike-calendar-card
@@ -55,17 +92,15 @@ The "+" button follows your theme's primary colour. Override it with `--hearthli
 ## Event icons
 
 Give a calendar a small icon that shows in front of its event titles in the day, week and month views. Set `icon`
-on a day column or on a week/month calendar entry (also in the visual editors):
+on a calendar (also in the visual editor):
 
 ```yaml
-columns:                      # day card; week and month use calendars: [{ entity, color, icon }]
-  - name: Hockey
+calendars:
+  - entity: calendar.hockey
     color: "#fdb827"
-    entities: [calendar.hockey]
     icon: mdi:hockey-puck       # an MDI icon
-  - name: Kids
+  - entity: calendar.kids
     color: "#2d7ff9"
-    entities: [calendar.kids]
     icon: person.riley          # an entity: its picture (or its icon) is used
 ```
 
@@ -74,8 +109,21 @@ An image address must point at the file itself, not at a web page that shows it.
 replaced by a broken-image icon.
 
 In the visual editors, the icon field searches MDI and installed icon sets, accepts anything else you type, and
-offers tappable emoji, led by the ones that suit the column or calendar name. For other emoji, use your system's
+offers tappable emoji, led by the ones that suit the calendar name. For other emoji, use your system's
 emoji keyboard.
+
+## People tap action
+
+Tapping a person in `hearthlike-dashboard-card` does nothing by default. Give a person a `tap_action` (also in the visual
+editor's People tab) to show or hide that person's calendars in the calendar, or to open their popup. People whose events
+are hidden are dimmed.
+
+```yaml
+people:
+  - entity: person.alex
+    tap_action:
+      action: toggle-events     # toggle-events | more-info | none
+```
 
 ## Weather tap action
 

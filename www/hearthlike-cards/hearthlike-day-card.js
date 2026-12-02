@@ -23,8 +23,8 @@ class HearthlikeDayCard extends HTMLElement {
         px_per_hour: e.px_per_hour ?? 80,
         visible_hours: e.visible_hours ?? 10,
         title: e.title,
-        columns: Array.isArray(e.columns) ? e.columns : [],
-        calendar_colors: e.calendar_colors || {},
+        calendars: Array.isArray(e.calendars) ? e.calendars.filter((c) => c && c.entity) : [],
+        people: Array.isArray(e.people) ? e.people : [],
       }),
       (this._pinnedToday = !0),
       (this._selectedDate = this._startOfDay(new Date())),
@@ -81,18 +81,79 @@ class HearthlikeDayCard extends HTMLElement {
   getCardSize() {
     return 10;
   }
-  _getColumns() {
-    if (this._config.columns && this._config.columns.length) return this._config.columns;
+  // The calendars to show: the configured list, or every calendar in Home Assistant.
+  _getCalendars() {
+    if (this._config.calendars && this._config.calendars.length) return this._config.calendars;
     if (!this._hass || !this._hass.states) return [];
     return Object.keys(this._hass.states)
       .filter((e) => e.startsWith("calendar."))
       .sort()
-      .map((e, t) => ({
-        name:
-          (this._hass.states[e].attributes && this._hass.states[e].attributes.friendly_name) || e,
-        color: this._DEFAULT_PALETTE[t % this._DEFAULT_PALETTE.length],
-        entities: [e],
+      .map((entity, i) => ({
+        entity,
+        color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length],
       }));
+  }
+  _calendarFor(entityId) {
+    return this._getCalendars().find((c) => c.entity === entityId);
+  }
+  // Hidden by the calendar card's filter: whole calendars, and whole columns (a person or group).
+  // They stay loaded, so showing them again needs no request.
+  setHidden(calendars, columns) {
+    this._hidden = new Set(calendars || []);
+    this._hiddenColumns = new Set(columns || []);
+    this._render();
+  }
+  _personName(person) {
+    const p = (this._config.people || []).find((x) => x && x.entity === person);
+    if (p && p.name) return p.name;
+    const st = this._hass && this._hass.states && this._hass.states[person];
+    return (st && st.attributes && st.attributes.friendly_name) || person;
+  }
+  _personPhoto(person) {
+    const st = this._hass && this._hass.states && this._hass.states[person];
+    return (st && st.attributes && st.attributes.entity_picture) || "";
+  }
+  // One column per person (all their calendars together), one per group name, and one per calendar that has
+  // neither. A calendar can list several people (it then appears in each of their columns). Shared calendars
+  // have no column of their own: they appear in every column (or, with no other columns at all, each gets its own).
+  // Order: people listed in "people", other people, then groups and single calendars.
+  _getColumns(all) {
+    const calendars = this._getCalendars(),
+      columns = [],
+      byKey = new Map(),
+      add = (key, init, entity) => {
+        let col = byKey.get(key);
+        if (!col) byKey.set(key, (col = { key, entities: [], ...init })), columns.push(col);
+        col.entities.push(entity);
+      };
+    for (const cal of calendars) {
+      if (cal.shared) continue;
+      const people = [].concat(cal.person || []).filter(Boolean);
+      people.forEach((person) =>
+        add(person, { person, name: this._personName(person), photo: this._personPhoto(person), color: cal.color }, cal.entity),
+      );
+      if (cal.group) add("group:" + cal.group, { name: cal.group, color: cal.color }, cal.entity);
+      if (!people.length && !cal.group)
+        add(cal.entity, { name: cal.name || this._calendarName(cal.entity), color: cal.color }, cal.entity);
+    }
+    const listed = this._config.people || [],
+      rank = (c) => {
+        if (!c.person) return 1e6;
+        const i = listed.findIndex((x) => x && x.entity === c.person);
+        return i < 0 ? 1e3 : i;
+      };
+    columns.sort((a, b) => rank(a) - rank(b));
+    const shared = calendars.filter((c) => c.shared);
+    if (!columns.length)
+      shared.forEach((c) =>
+        columns.push({ key: c.entity, name: c.name || this._calendarName(c.entity), color: c.color, entities: [c.entity] }),
+      );
+    else columns.forEach((col) => col.entities.push(...shared.map((c) => c.entity)));
+    if (all || !this._hidden) return columns;
+    return columns
+      .filter((col) => !this._hiddenColumns.has(col.key))
+      .map((col) => ({ ...col, entities: col.entities.filter((e) => !this._hidden.has(e)) }))
+      .filter((col) => col.entities.length);
   }
   _startOfDay(e) {
     const t = new Date(e);
@@ -147,7 +208,7 @@ class HearthlikeDayCard extends HTMLElement {
     const load = this._load,
       current = () => this._load === load && this._events === load.events;
     await Promise.all(
-      Array.from(new Set(this._getColumns().flatMap((e) => e.entities))).map(async (e) => {
+      Array.from(new Set(this._getColumns(!0).flatMap((e) => e.entities))).map(async (e) => {
         if (load.busy.has(e)) return;
         load.busy.add(e);
         try {
@@ -197,8 +258,12 @@ class HearthlikeDayCard extends HTMLElement {
       this._maybeFetch();
   }
   _iconFor(entityId) {
-    const c = this._getColumns().find((x) => x.entities && x.entities.includes(entityId));
+    const c = this._calendarFor(entityId);
     return c && c.icon;
+  }
+  _colorFor(entityId, fallback) {
+    const c = this._calendarFor(entityId);
+    return (c && c.color) || fallback;
   }
   // An icon image that fails to load (a wrong link, or a web page instead of the file) shows a placeholder.
   // Error events don't bubble, so this listens in the capture phase.
@@ -560,8 +625,7 @@ class HearthlikeDayCard extends HTMLElement {
           height: Math.max(((n.endMin - n.startMin) / 60) * a, 72),
           leftPct: (n._col / o) * 100,
           widthPct: (1 / o) * 100,
-          color:
-            (this._config.calendar_colors && this._config.calendar_colors[n.entityId]) || e.color,
+          color: this._colorFor(n.entityId, e.color),
           entityId: n.entityId,
           description: n.description,
           location: n.location,
@@ -584,7 +648,6 @@ class HearthlikeDayCard extends HTMLElement {
   _mergedAllDayEvents() {
     const e = this._getColumns(),
       t = this._localYMD(this._selectedDate),
-      n = this._config.calendar_colors,
       a = new Map();
     e.forEach((e, i) => {
       for (const o of e.entities) {
@@ -602,7 +665,7 @@ class HearthlikeDayCard extends HTMLElement {
           } else
             a.set(c, {
               title: l,
-              color: n[o] || e.color,
+              color: this._colorFor(o, e.color),
               minIdx: i,
               maxIdx: i,
               entityId: o,
@@ -672,7 +735,12 @@ class HearthlikeDayCard extends HTMLElement {
       h = 60 * c.getHours() + c.getMinutes(),
       p = [];
     for (let e = a; e <= i; e++) p.push(e);
-    const u = n.map((e) => '\n      <div class="col-header"></div>').join(""),
+    const u = n
+        .map(
+          (e) =>
+            `\n      <div class="col-header">${e.photo ? `<img class="col-avatar" src="${this._esc(e.photo)}" alt="">` : `<span class="dot" style="background:${this._esc(e.color)}"></span>`}<span class="col-name">${this._esc(e.name)}</span></div>`,
+        )
+        .join(""),
       f = this._mergedAllDayEvents(),
       _ = f.laneCount ? 57 * f.laneCount + 5 * (f.laneCount - 1) : 0;
     this._dialogRecords = [];
@@ -743,7 +811,7 @@ class HearthlikeDayCard extends HTMLElement {
     if (this._pinnedToday && h >= 60 * a && h <= 60 * i) {
       b = `<div class="now-line" style="top:${((h - 60 * a) / 60) * o}px"><span class="now-dot"></span></div>`;
     }
-    (this.shadowRoot.innerHTML = `\n      <style>\n        :host { display:block; height:100%; }\n        ha-card { height:100%; min-height:var(--hearthlike-view-min-height, 400px); box-sizing:border-box; padding:12px 16px 12px; overflow:hidden; display:flex; flex-direction:column; background:transparent; box-shadow:none; }\n        .topbar { flex:none; display:flex; align-items:center; justify-content:center; gap:14px; margin-bottom:6px; }\n        .nav { background:none; border:none; color:var(--secondary-text-color); font-size:clamp(16px, 1.8vmin, 26px); line-height:1; cursor:pointer; padding:4px 8px; }\n        .nav:hover { color:var(--primary-text-color); }\n        .date-block { display:flex; align-items:center; gap:10px; }\n        .date-label { font-size:clamp(16px, 1.8vmin, 26px); font-weight:500; color:var(--primary-text-color); }\n        .today-btn { font-size:clamp(9px, 1vmin, 13px); padding:2px 10px; border-radius:12px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }\n        .headers-row { flex:none; display:flex; margin-bottom:4px; align-items:center; }\n        .headers-row .spacer { width:52px; flex:none; }\n        .headers-flex { flex:1; display:flex; gap:15px; }\n        .col-header { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:6px; padding:2px 8px; }\n        .allday-row { flex:none; display:flex; margin-bottom:6px; }\n        .allday-row .spacer { width:52px; flex:none; }\n        .allday-label { display:flex; align-items:center; justify-content:center; text-align:center; line-height:1.1; font-size:clamp(11px, 1.3vmin, 16px); font-weight:800; color:var(--secondary-text-color); }\n        .allday-flex { flex:1; position:relative; }\n        .allday-box { position:absolute; border-radius:3px; box-sizing:border-box; font-size:var(--hearthlike-event-title-size, 14px); font-weight:800; line-height:1.25; padding:10px 10px 10px 15px; white-space:normal; overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; text-overflow:ellipsis; color:#fff; }\n        .dot { width:8px; height:8px; border-radius:50%; flex:none; }\n        .col-name { font-size:clamp(11px, 1.3vmin, 16px); font-weight:500; color:var(--primary-text-color); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n        .grid-scroll { flex:1 1 0; min-height:0; overflow-y:auto; overflow-x:hidden; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }\n        .grid-wrap { display:flex; position:relative; }\n        .hour-col { position:relative; width:52px; flex:none; }\n        .hour-label { position:absolute; right:8px; white-space:nowrap; transform:translateY(4px); font-size:clamp(11px, 1.3vmin, 16px); font-weight:800; color:var(--secondary-text-color); }\n        .cols-wrap { position:relative; flex:1; display:flex; gap:15px; border-top:1px solid var(--divider-color, rgba(127,127,127,0.3)); }\n        .hour-lines { position:absolute; left:0; right:0; top:0; bottom:0; pointer-events:none; z-index:0; }\n        .hline { position:absolute; left:0; right:0; border-top:1px solid var(--divider-color, rgba(127,127,127,0.3)); }\n        .col-body { position:relative; flex:1; min-width:0; z-index:1; }\n        .event { position:absolute; border-radius:3px; padding:5px 8px 5px 10px; box-sizing:border-box; overflow:hidden; }\n        .evicon { display:inline-block; width:1.15em; height:1.15em; margin-right:0.35em; vertical-align:-0.2em; --mdc-icon-size:1.15em; object-fit:contain; } span.evicon { width:auto; height:auto; line-height:1; vertical-align:baseline; } .evpic { border-radius:50%; object-fit:cover; } .event-title { font-size:var(--hearthlike-event-title-size, 14px); font-weight:800; line-height:1.25; color:#fff; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; white-space:normal; overflow:hidden; text-overflow:ellipsis; }\n        .event-time { font-size:var(--hearthlike-event-time-size, 11.9px); font-weight:500; color:rgba(255,255,255,0.85); margin-bottom:2px; }\n        .now-line { position:absolute; left:0; right:0; height:0; border-top:2px solid #e24b4a; z-index:5; }\n        .now-dot { position:absolute; left:-4px; top:-4px; width:8px; height:8px; border-radius:50%; background:#e24b4a; }\n        .day-content { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }\n        .day-content.past-day { opacity:0.3; }\n        .event.past { filter:brightness(0.5); }\n        :host([light]) .event.past { filter:saturate(0.45); opacity:0.7; }\n        :host([light]) .day-content.past-day { filter:saturate(0.45); opacity:0.65; }\n        .event, .allday-box { cursor:pointer; }\n        .hd-content { padding:20px 24px 24px; color:var(--primary-text-color); font-size:14px; }\n        .hd-row { display:flex; align-items:center; gap:8px; margin:0 0 8px; }\n        .hd-row ha-icon { color:var(--primary-text-color); flex:none; width:20px; height:22px; }\n        .hd-info { font-size:14px; }\n        .hd-info a { color:var(--primary-text-color); text-decoration:none; }\n        .hd-desc { font-size:14px; color:var(--primary-text-color); white-space:normal; border-top:1px solid var(--divider-color); padding-top:16px; margin-top:16px; }\n        .hd-actions { display:flex; gap:8px; margin-top:16px; padding-top:16px; border-top:1px solid var(--divider-color); }\n        .hd-btn { display:flex; align-items:center; gap:6px; font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border-radius:6px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }\n        .hd-btn ha-icon { width:18px; height:18px; }\n        .hd-btn-danger { color:#e24b4a; border-color:#e24b4a; }\n        .hd-error { color:#e24b4a; font-size:13px; min-height:16px; margin-top:8px; }\n        .hd-confirm-label { font-size:15px; color:var(--primary-text-color); margin-bottom:4px; }\n        .af-content { display:flex; flex-direction:column; gap:14px; padding:20px 24px 4px; min-width:280px; color:var(--primary-text-color); }\n        .af-row { display:flex; gap:12px; }\n        .af-row .af-field { flex:1; }\n        .af-field { display:flex; flex-direction:column; gap:4px; font-size:13px; }\n        .af-label { color:var(--secondary-text-color); }\n        .af-input { font:inherit; font-size:15px; padding:6px 8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color, #1c1c1c); color:var(--primary-text-color); }\n        .af-checkrow { display:flex; align-items:center; gap:8px; font-size:14px; }\n        .af-error { color:#e24b4a; font-size:13px; min-height:16px; }\n        .af-actions { display:flex; justify-content:flex-end; gap:8px; padding:8px 0 4px; flex-wrap:wrap; }\n        .af-btn { font:inherit; font-size:14px; font-weight:600; padding:8px 16px; border-radius:6px; border:none; cursor:pointer; }\n        .af-btn-text { background:none; color:var(--primary-color, #378ADD); }\n        .af-btn-filled { background:var(--primary-color, #378ADD); color:#fff; }\n        .af-btn-danger { background:#e24b4a; color:#fff; }\n      </style>\n      <ha-card>\n        <div class="topbar">\n          <button class="nav" id="prev">&#8249;</button>\n          <div class="date-block">\n            <div class="date-label">${s}</div>\n            ${this._pinnedToday ? "" : '<button class="today-btn" id="today">Today</button>'}\n          </div>\n          <button class="nav" id="next">&#8250;</button>\n        </div>\n        <div class="day-content${l ? " past-day" : ""}">\n          <div class="headers-row">\n            <div class="spacer"></div>\n            <div class="headers-flex">${u}</div>\n          </div>\n          ${x}\n          <div class="grid-scroll">\n            <div class="grid-wrap">\n              <div class="hour-col" style="height:${r}px">${v}</div>\n              <div class="cols-wrap" style="height:${r}px">\n                <div class="hour-lines">${g}</div>\n                ${y}\n                ${b}\n              </div>\n            </div>\n          </div>\n        </div>\n      </ha-card>\n    `),
+    (this.shadowRoot.innerHTML = `\n      <style>\n        :host { display:block; height:100%; }\n        ha-card { height:100%; min-height:var(--hearthlike-view-min-height, 400px); box-sizing:border-box; padding:12px 16px 12px; overflow:hidden; display:flex; flex-direction:column; background:transparent; box-shadow:none; }\n        .topbar { flex:none; display:flex; align-items:center; justify-content:center; gap:14px; margin-bottom:6px; }\n        .nav { background:none; border:none; color:var(--secondary-text-color); font-size:clamp(16px, 1.8vmin, 26px); line-height:1; cursor:pointer; padding:4px 8px; }\n        .nav:hover { color:var(--primary-text-color); }\n        .date-block { display:flex; align-items:center; gap:10px; }\n        .date-label { font-size:clamp(16px, 1.8vmin, 26px); font-weight:500; color:var(--primary-text-color); }\n        .today-btn { font-size:clamp(9px, 1vmin, 13px); padding:2px 10px; border-radius:12px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }\n        .headers-row { flex:none; display:flex; margin-bottom:4px; align-items:center; }\n        .headers-row .spacer { width:52px; flex:none; }\n        .headers-flex { flex:1; display:flex; gap:15px; }\n        .col-header { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:6px; padding:2px 8px; }\n        .allday-row { flex:none; display:flex; margin-bottom:6px; }\n        .allday-row .spacer { width:52px; flex:none; }\n        .allday-label { display:flex; align-items:center; justify-content:center; text-align:center; line-height:1.1; font-size:clamp(11px, 1.3vmin, 16px); font-weight:800; color:var(--secondary-text-color); }\n        .allday-flex { flex:1; position:relative; }\n        .allday-box { position:absolute; border-radius:3px; box-sizing:border-box; font-size:var(--hearthlike-event-title-size, 14px); font-weight:800; line-height:1.25; padding:10px 10px 10px 15px; white-space:normal; overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; text-overflow:ellipsis; color:#fff; }\n        .dot { width:8px; height:8px; border-radius:50%; flex:none; }\n        .col-avatar { width:clamp(22px, 3.2vmin, 38px); height:clamp(22px, 3.2vmin, 38px); border-radius:50%; object-fit:cover; flex:none; }\n        .col-name { font-size:clamp(11px, 1.3vmin, 16px); font-weight:500; color:var(--primary-text-color); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n        .grid-scroll { flex:1 1 0; min-height:0; overflow-y:auto; overflow-x:hidden; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }\n        .grid-wrap { display:flex; position:relative; }\n        .hour-col { position:relative; width:52px; flex:none; }\n        .hour-label { position:absolute; right:8px; white-space:nowrap; transform:translateY(4px); font-size:clamp(11px, 1.3vmin, 16px); font-weight:800; color:var(--secondary-text-color); }\n        .cols-wrap { position:relative; flex:1; display:flex; gap:15px; border-top:1px solid var(--divider-color, rgba(127,127,127,0.3)); }\n        .hour-lines { position:absolute; left:0; right:0; top:0; bottom:0; pointer-events:none; z-index:0; }\n        .hline { position:absolute; left:0; right:0; border-top:1px solid var(--divider-color, rgba(127,127,127,0.3)); }\n        .col-body { position:relative; flex:1; min-width:0; z-index:1; }\n        .event { position:absolute; border-radius:3px; padding:5px 8px 5px 10px; box-sizing:border-box; overflow:hidden; }\n        .evicon { display:inline-block; width:1.15em; height:1.15em; margin-right:0.35em; vertical-align:-0.2em; --mdc-icon-size:1.15em; object-fit:contain; } span.evicon { width:auto; height:auto; line-height:1; vertical-align:baseline; } .evpic { border-radius:50%; object-fit:cover; } .event-title { font-size:var(--hearthlike-event-title-size, 14px); font-weight:800; line-height:1.25; color:#fff; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; white-space:normal; overflow:hidden; text-overflow:ellipsis; }\n        .event-time { font-size:var(--hearthlike-event-time-size, 11.9px); font-weight:500; color:rgba(255,255,255,0.85); margin-bottom:2px; }\n        .now-line { position:absolute; left:0; right:0; height:0; border-top:2px solid #e24b4a; z-index:5; }\n        .now-dot { position:absolute; left:-4px; top:-4px; width:8px; height:8px; border-radius:50%; background:#e24b4a; }\n        .day-content { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }\n        .day-content.past-day { opacity:0.3; }\n        .event.past { filter:brightness(0.5); }\n        :host([light]) .event.past { filter:saturate(0.45); opacity:0.7; }\n        :host([light]) .day-content.past-day { filter:saturate(0.45); opacity:0.65; }\n        .event, .allday-box { cursor:pointer; }\n        .hd-content { padding:20px 24px 24px; color:var(--primary-text-color); font-size:14px; }\n        .hd-row { display:flex; align-items:center; gap:8px; margin:0 0 8px; }\n        .hd-row ha-icon { color:var(--primary-text-color); flex:none; width:20px; height:22px; }\n        .hd-info { font-size:14px; }\n        .hd-info a { color:var(--primary-text-color); text-decoration:none; }\n        .hd-desc { font-size:14px; color:var(--primary-text-color); white-space:normal; border-top:1px solid var(--divider-color); padding-top:16px; margin-top:16px; }\n        .hd-actions { display:flex; gap:8px; margin-top:16px; padding-top:16px; border-top:1px solid var(--divider-color); }\n        .hd-btn { display:flex; align-items:center; gap:6px; font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border-radius:6px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }\n        .hd-btn ha-icon { width:18px; height:18px; }\n        .hd-btn-danger { color:#e24b4a; border-color:#e24b4a; }\n        .hd-error { color:#e24b4a; font-size:13px; min-height:16px; margin-top:8px; }\n        .hd-confirm-label { font-size:15px; color:var(--primary-text-color); margin-bottom:4px; }\n        .af-content { display:flex; flex-direction:column; gap:14px; padding:20px 24px 4px; min-width:280px; color:var(--primary-text-color); }\n        .af-row { display:flex; gap:12px; }\n        .af-row .af-field { flex:1; }\n        .af-field { display:flex; flex-direction:column; gap:4px; font-size:13px; }\n        .af-label { color:var(--secondary-text-color); }\n        .af-input { font:inherit; font-size:15px; padding:6px 8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color, #1c1c1c); color:var(--primary-text-color); }\n        .af-checkrow { display:flex; align-items:center; gap:8px; font-size:14px; }\n        .af-error { color:#e24b4a; font-size:13px; min-height:16px; }\n        .af-actions { display:flex; justify-content:flex-end; gap:8px; padding:8px 0 4px; flex-wrap:wrap; }\n        .af-btn { font:inherit; font-size:14px; font-weight:600; padding:8px 16px; border-radius:6px; border:none; cursor:pointer; }\n        .af-btn-text { background:none; color:var(--primary-color, #378ADD); }\n        .af-btn-filled { background:var(--primary-color, #378ADD); color:#fff; }\n        .af-btn-danger { background:#e24b4a; color:#fff; }\n      </style>\n      <ha-card>\n        <div class="topbar">\n          <button class="nav" id="prev">&#8249;</button>\n          <div class="date-block">\n            <div class="date-label">${s}</div>\n            ${this._pinnedToday ? "" : '<button class="today-btn" id="today">Today</button>'}\n          </div>\n          <button class="nav" id="next">&#8250;</button>\n        </div>\n        <div class="day-content${l ? " past-day" : ""}">\n          <div class="headers-row">\n            <div class="spacer"></div>\n            <div class="headers-flex">${u}</div>\n          </div>\n          ${x}\n          <div class="grid-scroll">\n            <div class="grid-wrap">\n              <div class="hour-col" style="height:${r}px">${v}</div>\n              <div class="cols-wrap" style="height:${r}px">\n                <div class="hour-lines">${g}</div>\n                ${y}\n                ${b}\n              </div>\n            </div>\n          </div>\n        </div>\n      </ha-card>\n    `),
       this.shadowRoot.getElementById("prev").addEventListener("click", () => this._shiftDay(-1)),
       this.shadowRoot.getElementById("next").addEventListener("click", () => this._shiftDay(1));
     const w = this.shadowRoot.getElementById("today");
@@ -796,153 +864,80 @@ if (!window.customCards.some((c) => c.type === "hearthlike-day-card"))
     description: "Per-person hourly day view inspired by Hearth Display",
   });
 class HearthlikeDayCardEditor extends HTMLElement {
-  setConfig(e) {
-    (this._config = e || {}),
-      this.shadowRoot || this.attachShadow({ mode: "open" }),
-      this._render();
+  setConfig(config) {
+    this._config = config || {};
+    if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+    this._render();
   }
-  set hass(e) {
-    const first = !this._hass;
-    this._hass = e;
-    // The calendar pickers need hass to render, and the calendar card editor sets it after setConfig.
-    if (first && e && this._config && this.shadowRoot) return this._render();
-    this.shadowRoot?.querySelectorAll("ha-selector, hearthlike-icon-field").forEach((t) => {
-      t.hass = e;
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._calendars) this._calendars.hass = hass;
+  }
+
+  // Set by the calendar card editor, which keeps the calendars and the week start in its own tabs.
+  set embedded(on) {
+    this._embedded = !!on;
+    if (this._calendars) this._applyEmbedded();
+  }
+
+  _applyEmbedded() {
+    this.shadowRoot.querySelectorAll('.hde-cals').forEach((el) => {
+      el.hidden = !!this._embedded;
     });
   }
+
   _emitChange() {
-    this.dispatchEvent(
-      new CustomEvent("config-changed", {
-        detail: { config: this._config },
-        bubbles: !0,
-        composed: !0,
-      }),
-    );
+    this.dispatchEvent(new CustomEvent('config-changed', {
+      detail: { config: this._config },
+      bubbles: true,
+      composed: true,
+    }));
   }
-  _updateColumn(e, t) {
-    const n = (this._config.columns || []).slice();
-    (n[e] = { ...n[e], ...t }),
-      (this._config = { ...this._config, columns: n }),
-      this._emitChange();
+
+  // Set a top-level option, or drop it when empty so the default applies.
+  _setOption(key, value) {
+    const config = { ...this._config };
+    if (value === '' || value === undefined) delete config[key];
+    else config[key] = value;
+    this._config = config;
+    this._emitChange();
+    this._render();
   }
-  _addColumn() {
-    const e = (this._config.columns || []).slice(),
-      t = ["#378ADD", "#E67E22", "#8E44AD", "#27AE60", "#E74C3C", "#16A085"];
-    e.push({ name: "New column", color: t[e.length % t.length], entities: [] }),
-      (this._config = { ...this._config, columns: e }),
-      this._emitChange(),
-      this._render();
-  }
-  _removeColumn(e) {
-    const t = (this._config.columns || []).slice();
-    t.splice(e, 1),
-      (this._config = { ...this._config, columns: t }),
-      this._emitChange(),
-      this._render();
-  }
-  // Rows are added, removed and updated in place. Home Assistant sends every change straight back through
-  // setConfig, and rebuilding the form then scrolls the edit dialog to the top, away from the picker in use.
+
   _render() {
-    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
-    if (!this._rows) this._build();
-    const columns = this._config.columns || [];
-    while (this._rows.children.length > columns.length) this._rows.lastElementChild.remove();
-    while (this._rows.children.length < columns.length)
-      this._rows.appendChild(this._createRow(this._rows.children.length));
-    this.shadowRoot.querySelector(".hde-empty").hidden = columns.length > 0;
-    columns.forEach((column, i) => this._updateRow(this._rows.children[i], column || {}));
+    if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+    if (!this._calendars) this._build();
+    this._calendars.value = this._config.calendars || [];
   }
+
   _build() {
     this.shadowRoot.innerHTML = `
       <style>
-        .hde-wrap { display:flex; flex-direction:column; gap:16px; padding:8px 0; }
-        .hde-rows { display:flex; flex-direction:column; gap:16px; }
-        .hde-rows:empty { display:none; }
-        .hde-empty { font-size:13px; color:var(--secondary-text-color); }
-        .hde-row { display:flex; flex-direction:column; gap:6px; padding:10px; border:1px solid var(--divider-color); border-radius:8px; }
-        .hde-row-top { display:flex; align-items:center; gap:8px; }
-        .hde-name { flex:1; font:inherit; padding:6px 8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
-        .hde-color { width:36px; height:32px; border:none; background:none; padding:0; cursor:pointer; }
-        .hde-remove { background:none; border:none; color:var(--secondary-text-color); font-size:16px; cursor:pointer; padding:4px 8px; }
-        .hde-remove:hover { color:#e24b4a; }
-        .hde-add { align-self:flex-start; font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border-radius:6px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }
-        .hde-icon { flex:1 1 100%; min-width:0; }
-        .hde-hint { font-size:12px; color:var(--secondary-text-color); }
+        .hde-wrap { display:flex; flex-direction:column; gap:10px; padding:8px 0; }
+        .hde-field { display:flex; flex-direction:column; gap:4px; font-size:14px; color:var(--primary-text-color); }
+        .hde-field select, .hde-field input { font:inherit; padding:8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
+        .hde-field[hidden], .hde-cals[hidden] { display:none; }
       </style>
       <div class="hde-wrap">
-        <div class="hde-hint">Leave "columns" empty (remove all rows) to auto-show every calendar on the system. Add rows to pick specific calendars, names, and colors.</div>
-        <div class="hde-rows"></div>
-        <div class="hde-empty">No columns configured — the card will auto-discover every calendar.</div>
-        <button class="hde-add" id="hde-add">+ Add column</button>
+
+        <div class="hde-cals"><hearthlike-calendars-editor></hearthlike-calendars-editor></div>
       </div>
     `;
-    this._rows = this.shadowRoot.querySelector(".hde-rows");
-    this.shadowRoot.getElementById("hde-add").addEventListener("click", () => this._addColumn());
-  }
-  // A row keeps its position for as long as it exists, so its listeners can hold the column index.
-  _createRow(n) {
-    const row = document.createElement("div");
-    row.className = "hde-row";
-    row.innerHTML = `
-      <div class="hde-row-top">
-        <input class="hde-name" data-field="name" type="text" placeholder="Column name" />
-        <input class="hde-color" data-field="color" type="color" />
-        <button class="hde-remove" title="Remove column">&#10005;</button>
-      </div>
-      <hearthlike-icon-field class="hde-icon" data-idx="${n}"></hearthlike-icon-field>
-    `;
-    const field = row.querySelector("hearthlike-icon-field");
-    field.label = "Event icon (search, emoji, image URL or entity)";
-    field.addEventListener("icon-changed", (e) => this._updateColumn(n, { icon: e.detail.value }));
-    row.querySelectorAll("input[data-field]").forEach((input) => {
-      input.addEventListener("change", () => {
-        const key = input.getAttribute("data-field");
-        if (key === "name") field.hint = input.value;
-        this._updateColumn(n, { [key]: input.value });
-      });
+    this._calendars = this.shadowRoot.querySelector('hearthlike-calendars-editor');
+    if (this._hass) this._calendars.hass = this._hass;
+    this._calendars.addEventListener('calendars-changed', (ev) => {
+      ev.stopPropagation();
+      const config = { ...this._config };
+      if (ev.detail.value.length) config.calendars = ev.detail.value;
+      else delete config.calendars;
+      this._config = config;
+      this._emitChange();
     });
-    row.querySelector(".hde-remove").addEventListener("click", () => this._removeColumn(n));
-    return row;
-  }
-  _createPicker(row) {
-    const picker = document.createElement("ha-selector"),
-      field = row.querySelector("hearthlike-icon-field"),
-      n = parseInt(field.getAttribute("data-idx"), 10);
-    picker.className = "hde-picker";
-    picker.setAttribute("data-idx", n);
-    picker.hass = this._hass;
-    // ha-entity-picker has no multi-select; ha-selector renders HA's multi-entity picker.
-    picker.selector = { entity: { multiple: !0, domain: "calendar" } };
-    picker.label = "Calendars for this column";
-    picker.addEventListener("value-changed", (e) => {
-      const entities = e.detail.value || [];
-      picker.value = field.entities = entities;
-      this._updateColumn(n, { entities });
-    });
-    row.insertBefore(picker, field);
-    return picker;
-  }
-  _updateRow(row, column) {
-    const name = row.querySelector(".hde-name"),
-      color = row.querySelector(".hde-color"),
-      field = row.querySelector("hearthlike-icon-field"),
-      entities = column.entities || [];
-    // Never overwrite a name that is being typed.
-    if (this.shadowRoot.activeElement !== name) name.value = column.name || "";
-    color.value = column.color || "#378ADD";
-    if (this._hass) {
-      // The calendar pickers need hass to render.
-      const picker = row.querySelector(".hde-picker") || this._createPicker(row);
-      if (JSON.stringify(picker.value) !== JSON.stringify(entities)) picker.value = entities;
-      field.hass = this._hass;
-    }
-    field.entities = entities;
-    field.hint = column.name || "";
-    field.value = column.icon || "";
+    this._applyEmbedded();
   }
 }
-if (!customElements.get("hearthlike-day-card-editor"))
-  customElements.define("hearthlike-day-card-editor", HearthlikeDayCardEditor);
+if (!customElements.get('hearthlike-day-card-editor')) customElements.define('hearthlike-day-card-editor', HearthlikeDayCardEditor);
 
 // Version banner. dist/build.sh fills in the version from CHANGELOG.md; unbundled or unreleased shows "dev".
 console.info(

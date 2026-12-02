@@ -3,9 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- Calendars are listed once, in a shared `calendars` list (entity, name, color, icon, `person`, `shared`) that every view and the add-event button use, with a compact Calendars tab in the editor (one collapsed line per calendar, a single "Shows in" choice, and an Add all Home Assistant calendars button). A calendar's `person` (one or several) puts it in each person's Day column, `group` makes a column that is not a person, and `shared` calendars appear in every column.
+- Day view: one column per person (or per calendar), with the person's name and photo in the column header.
+- `hearthlike-calendar-card`: a filter button that hides and shows calendars, grouped by person, in every view; the choice is kept in the browser.
+- `week_start` (Sunday, Monday or Saturday) for the week and month views, in the calendar card's Views tab.
+- `hearthlike-dashboard-card`: a `tap_action` for people (`toggle-events` shows or hides that person's events in the calendar, or `more-info`).
 - `hearthlike-dashboard-card`: all-in-one panel-view wall display (weather and clock, people badges, the calendar card, quick toggle buttons), with a visual editor.
 - `hearthlike-dashboard-card`: `weather_tap_action` (more-info by default, or navigate / URL / call a service / none), and reorder arrows for people and buttons in the editor.
-- `hearthlike-calendar-card`: `default_view` (which tab shows first) and `idle_timeout` (return to that view and today after inactivity), with a View tab in the editor.
+- `hearthlike-calendar-card`: `default_view` (which tab shows first) and `idle_timeout` (return to that view and today after inactivity), with a Views tab in the editor.
 - Add-event button: centred plus icon, and its colour follows the HA theme (`--hearthlike-fab-color` / `--hearthlike-fab-icon-color` to override).
 - Day, week and month views: per-calendar `icon` (MDI icon, emoji, image or entity picture) shown before event titles; an image that fails to load shows a broken-image icon.
 - Editors: searchable icon picker, with emoji suggestions for calendar icons based on the column or calendar name.
