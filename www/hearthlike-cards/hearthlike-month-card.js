@@ -1,6 +1,6 @@
 // Styles both layouts share: the top bar, event icons and the event dialogs.
 const HEARTHLIKE_MONTH_SHARED_CSS = `
-  .evicon { display:inline-block; width:1.15em; height:1.15em; margin-right:0.35em; vertical-align:-0.2em; --mdc-icon-size:1.15em; object-fit:contain; } span.evicon { width:auto; height:auto; line-height:1; vertical-align:baseline; } .evpic { border-radius:50%; object-fit:cover; }
+  .evicon { display:inline-block; width:1.15em; height:1.15em; margin-right:0.35em; vertical-align:-0.2em; --mdc-icon-size:1.15em; object-fit:contain; } span.evicon { width:auto; height:auto; line-height:1; vertical-align:baseline; } ha-icon.evicon { display:inline-flex; align-items:center; justify-content:center; line-height:0; } .evpic { border-radius:50%; object-fit:cover; }
   .hd-content { padding:20px 24px 24px; color:var(--primary-text-color); font-size:14px; }
   .hd-row { display:flex; align-items:center; gap:8px; margin:0 0 8px; }
   .hd-row ha-icon { color:var(--primary-text-color); flex:none; width:20px; height:22px; }
