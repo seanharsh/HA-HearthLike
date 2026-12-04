@@ -134,56 +134,59 @@ class HearthlikeDashboardCard extends HTMLElement {
         :host { display: block; height: var(--hearthlike-height, calc(100dvh - var(--header-height, 56px))); }
         /* Edit mode adds a tab bar above the card and the Edit bar below it (119px together); leave room for both. */
         :host([editing]) { height: var(--hearthlike-height, calc(100dvh - var(--header-height, 56px) - 119px)); }
-        .root { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow-x: hidden; overflow-y: auto;
+        /* Sizes follow the card itself (cq units), not the screen, so they also fit a narrow preview or a short screen. */
+        .root { container: hearthlike-dashboard / size; display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow-x: hidden; overflow-y: auto;
                 background: var(--hearthlike-background, var(--primary-background-color));
                 color: var(--hearthlike-text-color, var(--primary-text-color)); }
         .header { display: flex; align-items: center; justify-content: space-between; flex: none;
-                  font-size: var(--hearthlike-header-font-size, clamp(24px, 4.85vmin, 42px)); line-height: 1;
-                  padding: var(--hearthlike-header-padding, clamp(4px, 0.8vmin, 7px) 8px clamp(4px, 0.8vmin, 7px) 15px); }
+                  font-size: var(--hearthlike-header-font-size, clamp(18px, min(4.85cqmin, 6cqh), 42px)); line-height: 1;
+                  padding: var(--hearthlike-header-padding, clamp(4px, 0.8cqmin, 7px) 8px clamp(4px, 0.8cqmin, 7px) 15px); }
         .weather { display: flex; align-items: center; gap: 0.17em; font-weight: 900; }
         .weather.tappable { cursor: pointer; }
         .weather ha-icon { --mdc-icon-size: 1em; display: flex; }
         .clock { margin-left: auto; font-weight: 900; font-variant-numeric: tabular-nums; }
         .people { display: flex; justify-content: space-evenly; align-items: flex-start; flex: none;
-                  gap: var(--hearthlike-people-gap, 8px);
-                  padding: var(--hearthlike-people-padding, clamp(6px, 3.45vmin, 30px) min(80px, 5.6vw) clamp(6px, 4.7vmin, 41px)); }
+                  gap: var(--hearthlike-people-gap, min(8px, 1.5cqw));
+                  padding: var(--hearthlike-people-padding, clamp(5px, min(3.45cqmin, 2.5cqh), 30px) min(80px, 5.6cqw) clamp(5px, min(4.7cqmin, 3cqh), 41px)); }
         .person.tappable { cursor: pointer; }
         .person.hidden-events .avatar, .person.hidden-events .pname { opacity: 0.35; }
-        .person { display: flex; flex-direction: column; align-items: center; gap: clamp(4px, 1.25vmin, 11px); min-width: 0; flex: 1 1 0; }
+        .person { display: flex; flex-direction: column; align-items: center; gap: clamp(2px, min(1.25cqmin, 1.2cqh), 11px); min-width: 0; flex: 1 1 0; }
         .avatar { position: relative; flex: none; box-sizing: border-box; border-radius: 50%;
-                  width: var(--hearthlike-avatar-size, clamp(56px, 14vmin, 122px));
-                  height: var(--hearthlike-avatar-size, clamp(56px, 14vmin, 122px));
+                  width: var(--hearthlike-avatar-size, clamp(26px, min(14cqmin, 11cqh, 76cqw / var(--hl-people, 4)), 122px));
+                  height: var(--hearthlike-avatar-size, clamp(26px, min(14cqmin, 11cqh, 76cqw / var(--hl-people, 4)), 122px));
                   border: var(--hearthlike-ring-width, 5px) solid var(--ring, var(--primary-color));
                   background: var(--secondary-background-color); display: flex; align-items: center; justify-content: center;
-                  font-size: var(--hearthlike-avatar-font-size, clamp(22px, 5.5vmin, 48px)); font-weight: 600; line-height: 1; }
+                  font-size: var(--hearthlike-avatar-font-size, clamp(12px, min(5.5cqmin, 4.3cqh, 30cqw / var(--hl-people, 4)), 48px)); font-weight: 600; line-height: 1; }
         .avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
-        .badge { position: absolute; top: -3px; right: -3px; width: clamp(18px, 3.45vmin, 30px); height: clamp(18px, 3.45vmin, 30px); border-radius: 50%;
+        .badge { position: absolute; top: -3px; right: -3px; width: clamp(14px, min(3.45cqmin, 3.2cqh), 30px); height: clamp(14px, min(3.45cqmin, 3.2cqh), 30px); border-radius: 50%;
                  display: flex; align-items: center; justify-content: center; color: #fff;
                  background: var(--badge, var(--secondary-text-color)); }
-        .badge ha-icon { --mdc-icon-size: clamp(12px, 2.3vmin, 20px); display: flex; }
+        .badge ha-icon { --mdc-icon-size: clamp(10px, min(2.3cqmin, 2.1cqh), 20px); display: flex; }
         .pname { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center;
-                 font-size: var(--hearthlike-name-font-size, clamp(14px, 2.45vmin, 21px)); font-weight: 600; line-height: 0.95; padding-bottom: 1px;
+                 font-size: var(--hearthlike-name-font-size, clamp(11px, min(2.45cqmin, 3cqh), 21px)); font-weight: 600; line-height: 0.95; padding-bottom: 1px;
                  color: var(--ring, var(--primary-text-color)); }
-        /* On screens too short for everything, the calendar keeps a usable height and the page scrolls. */
-        .cal { position: relative; flex: 1 0 var(--hearthlike-calendar-min-height, min(420px, 85dvh)); }
+        /* The calendar takes what is left, so the buttons and "+" stay on screen. Only when even this minimum
+           doesn't fit does the card scroll. */
+        .cal { position: relative; flex: 1 1 0; min-height: var(--hearthlike-calendar-min-height, 170px); }
         .cal > * { position: absolute; inset: 0; display: block; }
         .buttons { display: flex; align-items: stretch; flex: none; gap: 1px; overflow-x: auto; }
         .btn { flex: 1 0 64px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px;
-               padding: var(--hearthlike-button-padding, clamp(5px, 1.4vmin, 12px) 4px); cursor: pointer; border: 0; font: inherit; min-width: 0;
+               padding: var(--hearthlike-button-padding, clamp(3px, min(1.4cqmin, 1.4cqh), 12px) 4px); cursor: pointer; border: 0; font: inherit; min-width: 0;
                background: var(--hearthlike-button-background, var(--card-background-color, var(--secondary-background-color)));
                color: var(--hearthlike-button-color, var(--primary-text-color)); }
         .btn:active { filter: brightness(1.2); }
-        .btn ha-icon { --mdc-icon-size: var(--hearthlike-button-icon-size, clamp(20px, 3.1vmin, 27px)); display: flex; }
+        .btn ha-icon { --mdc-icon-size: var(--hearthlike-button-icon-size, clamp(18px, min(3.1cqmin, 4cqh), 27px)); display: flex; }
         .btn.on ha-icon { color: var(--hearthlike-button-active-color, var(--state-light-active-color, #ffc107)); }
         .btn.off, .btn.unavailable { color: var(--secondary-text-color); }
         .btn.unavailable { opacity: 0.6; }
         .bname { font-size: 14px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .bstate { font-size: 12px; color: var(--secondary-text-color); text-transform: capitalize; }
+        @container hearthlike-dashboard (max-height: 520px) { .btn { gap: 1px; } .bname { font-size: 12px; } .bstate { display: none; } }
       </style>
       <style id="user-style"></style>
       <div class="root" part="root">
         ${c.weather || c.clock ? `<div class="header" part="header">${c.weather ? '<div class="weather" part="weather"></div>' : ''}${c.clock ? '<div class="clock" part="clock"></div>' : ''}</div>` : ''}
-        ${Array.isArray(c.people) && c.people.length ? '<div class="people" part="people"></div>' : ''}
+        ${Array.isArray(c.people) && c.people.length ? `<div class="people" part="people" style="--hl-people:${Math.max(1, c.people.filter((p) => p && p.entity).length)}"></div>` : ''}
         <div class="cal" part="calendar"></div>
         ${Array.isArray(c.buttons) && c.buttons.length ? '<div class="buttons" part="buttons"></div>' : ''}
       </div>`;

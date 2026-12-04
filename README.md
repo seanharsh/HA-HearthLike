@@ -159,8 +159,9 @@ fits as many weeks as the screen has room for; set `--hearthlike-month-row-heigh
 taller rows, and `--hearthlike-month-title-size`, `--hearthlike-month-day-name-size`,
 `--hearthlike-month-number-size`, `--hearthlike-month-dot-size` or `--hearthlike-month-list-size` to resize its parts.
 
-On screens too short for everything, the dashboard card keeps the calendar at a usable height
-(`--hearthlike-calendar-min-height`, 420px) and scrolls.
+The dashboard card sizes its header, people and buttons from its own size, and the calendar takes the rest, so the
+buttons and "+" stay on screen on small displays. Only when the calendar would drop below
+`--hearthlike-calendar-min-height` (170px) does the card scroll.
 
 ## Styling the dashboard card
 
