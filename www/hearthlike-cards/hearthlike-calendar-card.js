@@ -55,6 +55,7 @@
 //   hour_start: 0
 //   hour_end: 24
 //   px_per_hour: 64
+//   visible_hours: 24            # hours that fit on screen at once (24 = whole day); omit to size by screen height
 // week:
 //   layout: list                  # list | grid
 //   weeks: 13
@@ -728,6 +729,7 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (this._calendarsEditor) this._calendarsEditor.hass = hass;
+    if (this._dayEditor) this._dayEditor.hass = hass;
     if (this._weekEditor) this._weekEditor.hass = hass;
     if (this._monthEditor) this._monthEditor.hass = hass;
     if (this._built) this._renderPeople();
@@ -817,6 +819,8 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
               <option value="saturday">Saturday</option>
             </select>
           </label>
+          <div class="fde-head">Day view</div>
+          <div id="vw-day"></div>
           <div class="fde-head">Weekly view</div>
           <div id="vw-week"></div>
           <div class="fde-head">Monthly view</div>
@@ -825,11 +829,14 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
       </div>
     `;
     this._calendarsEditor = this.shadowRoot.querySelector('hearthlike-calendars-editor');
+    this._dayEditor = document.createElement('hearthlike-day-card-editor');
     this._weekEditor = document.createElement('hearthlike-week-card-editor');
     this._monthEditor = document.createElement('hearthlike-month-card-editor');
     // Their calendars and week start are edited once, in the Calendars tab and above.
+    this._dayEditor.embedded = true;
     this._weekEditor.embedded = true;
     this._monthEditor.embedded = true;
+    this.shadowRoot.getElementById('vw-day').appendChild(this._dayEditor);
     this.shadowRoot.getElementById('vw-week').appendChild(this._weekEditor);
     this.shadowRoot.getElementById('vw-month').appendChild(this._monthEditor);
     this.shadowRoot.querySelectorAll('.tab').forEach((el) => {
@@ -852,6 +859,10 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
     this._calendarsEditor.addEventListener('calendars-changed', (ev) => {
       ev.stopPropagation();
       setOption('calendars', ev.detail.value.length ? ev.detail.value : '');
+    });
+    this._dayEditor.addEventListener('config-changed', (ev) => {
+      ev.stopPropagation();
+      this._updateSection('day', ev.detail.config);
     });
     this._weekEditor.addEventListener('config-changed', (ev) => {
       ev.stopPropagation();
@@ -899,6 +910,7 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
     this._ensureBuilt();
     this._calendarsEditor.value = this._config.calendars || [];
     if (this._hass) this.hass = this._hass;
+    this._dayEditor.setConfig({ type: 'custom:hearthlike-day-card', ...(this._config.day || {}) });
     this._weekEditor.setConfig({ type: 'custom:hearthlike-week-card', ...(this._config.week || {}) });
     this._monthEditor.setConfig({ type: 'custom:hearthlike-month-card', ...(this._config.month || {}) });
     // Only touch the view fields when they differ, so typing in them keeps focus.

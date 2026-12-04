@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Day view: `visible_hours` sets how many hours fit on screen (24 shows the whole day without scrolling), also in the editor.
 - Calendars are listed once, in a shared `calendars` list (entity, name, color, icon, `person`, `shared`) that every view and the add-event button use, with a compact Calendars tab in the editor (one collapsed line per calendar, a single "Shows in" choice, and an Add all Home Assistant calendars button). A calendar's `person` (one or several) puts it in each person's Day column, `group` makes a column that is not a person, and `shared` calendars appear in every column.
 - Day view: one column per person (or per calendar), with the person's name and photo in the column header.
 - `hearthlike-calendar-card`: a filter button that hides and shows calendars, grouped by person, in every view; the choice is kept in the browser.

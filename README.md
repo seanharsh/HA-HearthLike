@@ -141,6 +141,19 @@ weather_tap_action:
 `url` takes `url_path` (and `new_tab: false` to stay in the same tab); `call-service` takes `service`
 (`domain.service`) and optional `service_data` and `target`.
 
+## Hours in the Day view
+
+The Day view normally picks how many hours to show from the card's height, and scrolls. Set `visible_hours` to choose
+instead; `24` fits the whole day without scrolling (also in the visual editor, Views tab). With more hours on screen,
+short events shrink to a single line.
+
+```yaml
+day:
+  visible_hours: 24     # omit for automatic; hour_start / hour_end trim the day
+```
+
+On `hearthlike-day-card` itself, `visible_hours` goes at the top level.
+
 ## Week and month layouts
 
 Both views default to a wall-display layout; the older ones are still available (also in each view's editor).
