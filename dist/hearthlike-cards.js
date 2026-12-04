@@ -2105,7 +2105,17 @@ class HearthlikeDayCard extends HTMLElement {
       if (cal.shared) continue;
       const people = [].concat(cal.person || []).filter(Boolean);
       people.forEach((person) =>
-        add(person, { person, name: this._personName(person), photo: this._personPhoto(person), color: cal.color }, cal.entity),
+        // The header dot uses the person's own color from "people", else their first calendar's.
+        add(
+          person,
+          {
+            person,
+            name: this._personName(person),
+            photo: this._personPhoto(person),
+            color: ((this._config.people || []).find((x) => x && x.entity === person) || {}).color || cal.color,
+          },
+          cal.entity,
+        ),
       );
       if (cal.group) add("group:" + cal.group, { name: cal.group, color: cal.color }, cal.entity);
       if (!people.length && !cal.group)
