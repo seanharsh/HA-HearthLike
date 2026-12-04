@@ -716,8 +716,6 @@ class HearthlikeDayCard extends HTMLElement {
     this._stale = !!this._inactive;
     if (this._stale) return;
     if (this._dialogOpen) return;
-    const e = this.shadowRoot.querySelector(".grid-scroll");
-    e && (this._lastScrollTop = e.scrollTop);
     const t = this._config,
       n = this._getColumns(),
       a = t.hour_start,
@@ -842,6 +840,14 @@ class HearthlikeDayCard extends HTMLElement {
         this._resizeObserver && this._resizeObserver.disconnect(),
         (this._resizeObserver = new ResizeObserver(() => e())),
         this._resizeObserver.observe(D),
+        // Recorded as it happens: a view that was just hidden can't be asked where it was.
+        D.addEventListener(
+          "scroll",
+          () => {
+            D.clientHeight > 0 && (this._lastScrollTop = D.scrollTop);
+          },
+          { passive: !0 },
+        ),
         ["wheel", "touchstart", "pointerdown"].forEach((e) =>
           D.addEventListener(
             e,

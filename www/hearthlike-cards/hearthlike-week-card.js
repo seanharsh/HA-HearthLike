@@ -1054,10 +1054,6 @@ class HearthlikeWeekCard extends HTMLElement {
       this._renderList();
       return;
     }
-    const prevGridScroll = this.shadowRoot.querySelector('.grid-scroll');
-    if (prevGridScroll) {
-      this._lastScrollTop = prevGridScroll.scrollTop;
-    }
     const cfg = this._config;
     const hourStart = cfg.hour_start;
     const hourEnd = cfg.hour_end;
@@ -1318,6 +1314,10 @@ class HearthlikeWeekCard extends HTMLElement {
       if (this._resizeObserver) this._resizeObserver.disconnect();
       this._resizeObserver = new ResizeObserver(() => applyScroll());
       this._resizeObserver.observe(gridScrollEl);
+      // Recorded as it happens: a view that was just hidden can't be asked where it was.
+      gridScrollEl.addEventListener('scroll', () => {
+        if (gridScrollEl.clientHeight > 0) this._lastScrollTop = gridScrollEl.scrollTop;
+      }, { passive: true });
       ['wheel', 'touchstart', 'pointerdown'].forEach((evt) =>
         gridScrollEl.addEventListener(evt, () => { this._userScrolled = true; }, { passive: true })
       );

@@ -2673,8 +2673,6 @@ class HearthlikeDayCard extends HTMLElement {
     this._stale = !!this._inactive;
     if (this._stale) return;
     if (this._dialogOpen) return;
-    const e = this.shadowRoot.querySelector(".grid-scroll");
-    e && (this._lastScrollTop = e.scrollTop);
     const t = this._config,
       n = this._getColumns(),
       a = t.hour_start,
@@ -2799,6 +2797,14 @@ class HearthlikeDayCard extends HTMLElement {
         this._resizeObserver && this._resizeObserver.disconnect(),
         (this._resizeObserver = new ResizeObserver(() => e())),
         this._resizeObserver.observe(D),
+        // Recorded as it happens: a view that was just hidden can't be asked where it was.
+        D.addEventListener(
+          "scroll",
+          () => {
+            D.clientHeight > 0 && (this._lastScrollTop = D.scrollTop);
+          },
+          { passive: !0 },
+        ),
         ["wheel", "touchstart", "pointerdown"].forEach((e) =>
           D.addEventListener(
             e,
@@ -3987,9 +3993,6 @@ class HearthlikeMonthCard extends HTMLElement {
   // ---- dots layout: month grid with one dot per calendar, plus the selected day's events ----
 
   _renderDots() {
-    const prev = this.shadowRoot.querySelector('.grid-scroll');
-    const prevTop = prev && prev.clientHeight > 0 ? prev.scrollTop : null;
-    if (prevTop != null) this._gridScroll = prevTop;
     const monthStart = this._selectedMonthStart;
     const days = this._buildMonthDays(monthStart);
     const todayYMD = this._localYMD(new Date());
@@ -4127,13 +4130,15 @@ class HearthlikeMonthCard extends HTMLElement {
     // corrected on the next pass instead of getting stuck.
     const scrollEl = this.shadowRoot.querySelector('.grid-scroll');
     if (scrollEl) {
-      // Once the viewer has scrolled, a re-render (tick, new data, tapped day) keeps their position.
+      // Once the viewer has scrolled, a re-render (tick, new data, tapped day) keeps their position. It is
+      // recorded as it happens: a view that was just hidden can't be asked where it was.
       if (this._userScrolledMonth) scrollEl.scrollTop = this._gridScroll || 0;
       scrollEl.addEventListener('scroll', () => {
         if (scrollEl.clientHeight > 0) this._gridScroll = scrollEl.scrollTop;
       }, { passive: true });
       const applyMonthScroll = () => {
         this._fitMonthRows(scrollEl);
+        if (this._userScrolledMonth && scrollEl.clientHeight > 0) scrollEl.scrollTop = this._gridScroll || 0;
         if (!this._pinnedThisMonth || this._userScrolledMonth) return;
         if (scrollEl.clientHeight <= 0) return;
         const todayEl = this.shadowRoot.querySelector('.day-cell.today');
@@ -4177,8 +4182,6 @@ class HearthlikeMonthCard extends HTMLElement {
       this._renderDots();
       return;
     }
-    const prevScroll = this.shadowRoot.querySelector('.grid-scroll');
-    if (prevScroll && prevScroll.clientHeight > 0) this._gridScroll = prevScroll.scrollTop;
     const monthStart = this._selectedMonthStart;
     const monthLabel = this._MONTH_NAMES[monthStart.getMonth()] + ' ' + monthStart.getFullYear();
     const days = this._buildMonthDays(monthStart);
@@ -5451,10 +5454,6 @@ class HearthlikeWeekCard extends HTMLElement {
       this._renderList();
       return;
     }
-    const prevGridScroll = this.shadowRoot.querySelector('.grid-scroll');
-    if (prevGridScroll) {
-      this._lastScrollTop = prevGridScroll.scrollTop;
-    }
     const cfg = this._config;
     const hourStart = cfg.hour_start;
     const hourEnd = cfg.hour_end;
@@ -5715,6 +5714,10 @@ class HearthlikeWeekCard extends HTMLElement {
       if (this._resizeObserver) this._resizeObserver.disconnect();
       this._resizeObserver = new ResizeObserver(() => applyScroll());
       this._resizeObserver.observe(gridScrollEl);
+      // Recorded as it happens: a view that was just hidden can't be asked where it was.
+      gridScrollEl.addEventListener('scroll', () => {
+        if (gridScrollEl.clientHeight > 0) this._lastScrollTop = gridScrollEl.scrollTop;
+      }, { passive: true });
       ['wheel', 'touchstart', 'pointerdown'].forEach((evt) =>
         gridScrollEl.addEventListener(evt, () => { this._userScrolled = true; }, { passive: true })
       );

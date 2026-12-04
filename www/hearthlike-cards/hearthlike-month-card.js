@@ -724,9 +724,6 @@ class HearthlikeMonthCard extends HTMLElement {
   // ---- dots layout: month grid with one dot per calendar, plus the selected day's events ----
 
   _renderDots() {
-    const prev = this.shadowRoot.querySelector('.grid-scroll');
-    const prevTop = prev && prev.clientHeight > 0 ? prev.scrollTop : null;
-    if (prevTop != null) this._gridScroll = prevTop;
     const monthStart = this._selectedMonthStart;
     const days = this._buildMonthDays(monthStart);
     const todayYMD = this._localYMD(new Date());
@@ -864,13 +861,15 @@ class HearthlikeMonthCard extends HTMLElement {
     // corrected on the next pass instead of getting stuck.
     const scrollEl = this.shadowRoot.querySelector('.grid-scroll');
     if (scrollEl) {
-      // Once the viewer has scrolled, a re-render (tick, new data, tapped day) keeps their position.
+      // Once the viewer has scrolled, a re-render (tick, new data, tapped day) keeps their position. It is
+      // recorded as it happens: a view that was just hidden can't be asked where it was.
       if (this._userScrolledMonth) scrollEl.scrollTop = this._gridScroll || 0;
       scrollEl.addEventListener('scroll', () => {
         if (scrollEl.clientHeight > 0) this._gridScroll = scrollEl.scrollTop;
       }, { passive: true });
       const applyMonthScroll = () => {
         this._fitMonthRows(scrollEl);
+        if (this._userScrolledMonth && scrollEl.clientHeight > 0) scrollEl.scrollTop = this._gridScroll || 0;
         if (!this._pinnedThisMonth || this._userScrolledMonth) return;
         if (scrollEl.clientHeight <= 0) return;
         const todayEl = this.shadowRoot.querySelector('.day-cell.today');
@@ -914,8 +913,6 @@ class HearthlikeMonthCard extends HTMLElement {
       this._renderDots();
       return;
     }
-    const prevScroll = this.shadowRoot.querySelector('.grid-scroll');
-    if (prevScroll && prevScroll.clientHeight > 0) this._gridScroll = prevScroll.scrollTop;
     const monthStart = this._selectedMonthStart;
     const monthLabel = this._MONTH_NAMES[monthStart.getMonth()] + ' ' + monthStart.getFullYear();
     const days = this._buildMonthDays(monthStart);
