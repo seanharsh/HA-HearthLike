@@ -42,7 +42,7 @@
 // calendars:                      # omit to show every calendar known to Home Assistant
 //   - entity: calendar.family
 //     name: Family                # optional, defaults to the calendar's own name
-//     color: '#378ADD'
+//     color: '#378ADD'            # optional, otherwise one is picked for you
 //     icon: mdi:home              # optional, shown before event titles
 //     person: person.sam          # optional: in Sam's Day column and filter group; a list puts it in each person's
 //                                 # (person: [person.sam, person.alex])
@@ -187,7 +187,8 @@ class HearthlikeCalendarCard extends HTMLElement {
   // colors the views use.
   _calendars() {
     const configured = Array.isArray(this._config.calendars) ? this._config.calendars.filter((c) => c && c.entity) : [];
-    if (configured.length) return configured;
+    // Without a color of its own, a calendar gets one from the palette by its place in the list, as in the views.
+    if (configured.length) return configured.map((c, i) => (c.color ? c : { ...c, color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length] }));
     if (!this._hass) return [];
     return Object.keys(this._hass.states)
       .filter((id) => id.startsWith('calendar.'))

@@ -59,7 +59,7 @@ class HearthlikeWeekCard extends HTMLElement {
       // An empty/omitted "calendars" is the auto-discovery signal (see
       // _getCalendars) rather than an error - lets the card work with zero
       // configuration and still let power users lock in an explicit list.
-      calendars: Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : [],
+      calendars: this._withColors(Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : []),
       // The first day of the week: 0 Sunday (default), 1 Monday or 6 Saturday.
       week_start: { monday: 1, saturday: 6 }[config.week_start] || 0,
       // Keep a copy of the last loaded events in this browser, to show right after a reload.
@@ -171,6 +171,10 @@ class HearthlikeWeekCard extends HTMLElement {
     }));
   }
 
+  // A calendar listed without a color gets one from the palette, by its place in the list.
+  _withColors(calendars) {
+    return calendars.map((c, i) => (c.color ? c : { ...c, color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length] }));
+  }
   _startOfDay(d) {
     const x = new Date(d);
     x.setHours(0, 0, 0, 0);

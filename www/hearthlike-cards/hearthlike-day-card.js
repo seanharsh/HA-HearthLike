@@ -24,7 +24,7 @@ class HearthlikeDayCard extends HTMLElement {
         // Hours of the day that fit on screen at once; unset picks one from the card's height.
         visible_hours: Number(e.visible_hours) > 0 ? Number(e.visible_hours) : null,
         title: e.title,
-        calendars: Array.isArray(e.calendars) ? e.calendars.filter((c) => c && c.entity) : [],
+        calendars: this._withColors(Array.isArray(e.calendars) ? e.calendars.filter((c) => c && c.entity) : []),
         people: Array.isArray(e.people) ? e.people : [],
         // Keep a copy of the last loaded events in this browser, to show right after a reload.
         cache_events: !0 === e.cache_events,
@@ -98,6 +98,10 @@ class HearthlikeDayCard extends HTMLElement {
         entity,
         color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length],
       }));
+  }
+  // A calendar listed without a color gets one from the palette, by its place in the list.
+  _withColors(calendars) {
+    return calendars.map((c, i) => (c.color ? c : { ...c, color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length] }));
   }
   _calendarFor(entityId) {
     return this._getCalendars().find((c) => c.entity === entityId);

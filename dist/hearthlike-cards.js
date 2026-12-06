@@ -46,7 +46,7 @@
 // calendars:                      # omit to show every calendar known to Home Assistant
 //   - entity: calendar.family
 //     name: Family                # optional, defaults to the calendar's own name
-//     color: '#378ADD'
+//     color: '#378ADD'            # optional, otherwise one is picked for you
 //     icon: mdi:home              # optional, shown before event titles
 //     person: person.sam          # optional: in Sam's Day column and filter group; a list puts it in each person's
 //                                 # (person: [person.sam, person.alex])
@@ -191,7 +191,8 @@ class HearthlikeCalendarCard extends HTMLElement {
   // colors the views use.
   _calendars() {
     const configured = Array.isArray(this._config.calendars) ? this._config.calendars.filter((c) => c && c.entity) : [];
-    if (configured.length) return configured;
+    // Without a color of its own, a calendar gets one from the palette by its place in the list, as in the views.
+    if (configured.length) return configured.map((c, i) => (c.color ? c : { ...c, color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length] }));
     if (!this._hass) return [];
     return Object.keys(this._hass.states)
       .filter((id) => id.startsWith('calendar.'))
@@ -2003,7 +2004,7 @@ class HearthlikeDayCard extends HTMLElement {
         // Hours of the day that fit on screen at once; unset picks one from the card's height.
         visible_hours: Number(e.visible_hours) > 0 ? Number(e.visible_hours) : null,
         title: e.title,
-        calendars: Array.isArray(e.calendars) ? e.calendars.filter((c) => c && c.entity) : [],
+        calendars: this._withColors(Array.isArray(e.calendars) ? e.calendars.filter((c) => c && c.entity) : []),
         people: Array.isArray(e.people) ? e.people : [],
         // Keep a copy of the last loaded events in this browser, to show right after a reload.
         cache_events: !0 === e.cache_events,
@@ -2077,6 +2078,10 @@ class HearthlikeDayCard extends HTMLElement {
         entity,
         color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length],
       }));
+  }
+  // A calendar listed without a color gets one from the palette, by its place in the list.
+  _withColors(calendars) {
+    return calendars.map((c, i) => (c.color ? c : { ...c, color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length] }));
   }
   _calendarFor(entityId) {
     return this._getCalendars().find((c) => c.entity === entityId);
@@ -3594,7 +3599,7 @@ class HearthlikeMonthCard extends HTMLElement {
       // An empty/omitted "calendars" is the auto-discovery signal (see
       // _getCalendars) rather than an error - lets the card work with zero
       // configuration and still let power users lock in an explicit list.
-      calendars: Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : [],
+      calendars: this._withColors(Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : []),
       // The first day of the week: 0 Sunday (default), 1 Monday or 6 Saturday.
       week_start: { monday: 1, saturday: 6 }[config.week_start] || 0,
       // Keep a copy of the last loaded events in this browser, to show right after a reload.
@@ -3694,6 +3699,10 @@ class HearthlikeMonthCard extends HTMLElement {
       entity: id,
       color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length],
     }));
+  }
+  // A calendar listed without a color gets one from the palette, by its place in the list.
+  _withColors(calendars) {
+    return calendars.map((c, i) => (c.color ? c : { ...c, color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length] }));
   }
   _startOfDay(d) {
     const x = new Date(d);
@@ -4768,7 +4777,7 @@ class HearthlikeWeekCard extends HTMLElement {
       // An empty/omitted "calendars" is the auto-discovery signal (see
       // _getCalendars) rather than an error - lets the card work with zero
       // configuration and still let power users lock in an explicit list.
-      calendars: Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : [],
+      calendars: this._withColors(Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : []),
       // The first day of the week: 0 Sunday (default), 1 Monday or 6 Saturday.
       week_start: { monday: 1, saturday: 6 }[config.week_start] || 0,
       // Keep a copy of the last loaded events in this browser, to show right after a reload.
@@ -4880,6 +4889,10 @@ class HearthlikeWeekCard extends HTMLElement {
     }));
   }
 
+  // A calendar listed without a color gets one from the palette, by its place in the list.
+  _withColors(calendars) {
+    return calendars.map((c, i) => (c.color ? c : { ...c, color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length] }));
+  }
   _startOfDay(d) {
     const x = new Date(d);
     x.setHours(0, 0, 0, 0);

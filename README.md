@@ -47,7 +47,7 @@ type: custom:hearthlike-calendar-card
 calendars:
   - entity: calendar.family
     name: Family            # optional, defaults to the calendar's own name
-    color: "#378ADD"
+    color: "#378ADD"        # optional, otherwise one is picked for you
     icon: mdi:home          # optional, see Event icons
     shared: true            # optional: shown in every Day column
   - entity: calendar.alex
