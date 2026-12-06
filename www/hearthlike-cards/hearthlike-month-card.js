@@ -3,13 +3,13 @@ const HEARTHLIKE_MONTH_SHARED_CSS = `
   .evicon { display:inline-block; width:1.15em; height:1.15em; margin-right:0.35em; vertical-align:-0.2em; --mdc-icon-size:1.15em; object-fit:contain; } span.evicon { width:auto; height:auto; line-height:1; vertical-align:baseline; } ha-icon.evicon { display:inline-flex; align-items:center; justify-content:center; line-height:0; } .evpic { border-radius:50%; object-fit:cover; }
   .hd-content { padding:20px 24px 24px; color:var(--primary-text-color); font-size:14px; }
   .hd-row { display:flex; align-items:center; gap:8px; margin:0 0 8px; }
-  .hd-row ha-icon { color:var(--primary-text-color); flex:none; width:20px; height:22px; }
+  .hd-row ha-icon { color:var(--primary-text-color); flex:none; width:20px; height:22px; --mdc-icon-size:20px; display:flex; align-items:center; justify-content:center; }
   .hd-info { font-size:14px; }
   .hd-info a { color:var(--primary-text-color); text-decoration:none; }
   .hd-desc { font-size:14px; color:var(--primary-text-color); white-space:normal; border-top:1px solid var(--divider-color); padding-top:16px; margin-top:16px; }
   .hd-actions { display:flex; gap:8px; margin-top:16px; padding-top:16px; border-top:1px solid var(--divider-color); }
   .hd-btn { display:flex; align-items:center; gap:6px; font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border-radius:6px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }
-  .hd-btn ha-icon { width:18px; height:18px; }
+  .hd-btn ha-icon { width:18px; height:18px; --mdc-icon-size:18px; display:flex; align-items:center; justify-content:center; }
   .hd-btn-danger { color:#e24b4a; border-color:#e24b4a; }
   .hd-error { color:#e24b4a; font-size:13px; min-height:16px; margin-top:8px; }
   .hd-confirm-label { font-size:15px; color:var(--primary-text-color); margin-bottom:4px; }
@@ -817,7 +817,7 @@ class HearthlikeMonthCard extends HTMLElement {
         .item { display:flex; flex-wrap:wrap; align-items:center; column-gap:clamp(10px, 3vmin, 42px); min-height:clamp(40px, 7vmin, 62px); padding-left:clamp(16px, 5vmin, 56px); position:relative; cursor:pointer; font-size:var(--hearthlike-month-list-size, clamp(15px, 3.4vmin, 30px)); border-bottom:1px solid var(--divider-color, rgba(127,127,127,0.3)); }
         .bar { position:absolute; left:0; top:5px; bottom:5px; width:clamp(6px, 1.5vmin, 14px); border-radius:7px; }
         .item-title { flex:1 1 55%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-        .item-title ha-icon.pin { color:var(--primary-color, #378ADD); --mdc-icon-size:1em; margin-left:0.3em; }
+        .item-title ha-icon.pin { color:var(--primary-color, #378ADD); --mdc-icon-size:1em; width:1em; height:1em; display:inline-flex; align-items:center; justify-content:center; line-height:0; vertical-align:-0.15em; margin-left:0.3em; }
         .item-time { flex:0 1 38%; white-space:nowrap; }
         .empty { padding:10px 0; color:var(--secondary-text-color); font-size:var(--hearthlike-month-list-size, clamp(15px, 3.4vmin, 30px)); }
         /* Measures the minimum row height, however it was set, for _fitMonthRows. */
