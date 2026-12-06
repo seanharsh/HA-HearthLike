@@ -72,6 +72,24 @@ week_start: monday          # sunday (default) | monday | saturday
 - `hearthlike-day-card`, `hearthlike-week-card` and `hearthlike-month-card` take the same `calendars` list on their
   own (the day card also takes `people`). The dashboard card passes its `people` to the calendar.
 
+## Loading and updates
+
+The views show changes made through Home Assistant as they happen. Local, Google and remote calendars are otherwise
+asked again every 5 minutes (Home Assistant itself syncs Google and remote calendars less often than that); other
+calendars, CalDAV among them, are checked every 30 seconds, so changes made on their server still appear.
+
+To show events immediately after a reload, add `cache_events: true` to the calendar card (under `calendar:` on the
+dashboard card), or turn it on in the editor's Views tab:
+
+```yaml
+type: custom:hearthlike-calendar-card
+cache_events: true
+```
+
+This keeps a copy of event details (titles, times, places, descriptions) in the browser of every device that opens the
+dashboard, per Home Assistant user, for up to 7 days. Logging out does not necessarily remove it, so leave it off on
+shared or public devices.
+
 ## Default view and idle reset
 
 `hearthlike-calendar-card` shows the Day tab first. Pick another with `default_view`, and set `idle_timeout` (seconds)

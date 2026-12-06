@@ -51,6 +51,8 @@
 // people:                         # optional: order (and name) of the Day columns
 //   - entity: person.sam
 // week_start: sunday              # sunday (default) | monday | saturday
+// cache_events: false             # true: keep the last loaded events in this browser and show them right after a
+//                                 # reload (stores event details on every device that opens the dashboard)
 // day:                            # options for one view only
 //   hour_start: 0
 //   hour_end: 24
@@ -686,7 +688,7 @@ class HearthlikeCalendarCard extends HTMLElement {
       const week = this._config.week || {};
       const month = this._config.month || {};
       // Every view gets the one list of calendars (and the week start) from here.
-      const shared = { calendars: this._config.calendars };
+      const shared = { calendars: this._config.calendars, cache_events: this._config.cache_events };
       const weekStart = { week_start: this._config.week_start };
       this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day, ...shared, people: this._config.people });
       this._weekCard.setConfig({ type: 'custom:hearthlike-week-card', ...week, ...shared, ...weekStart });
@@ -784,6 +786,7 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
         .fde-wrap { display:flex; flex-direction:column; gap:10px; padding:8px 0; }
         .vw-field { display:flex; flex-direction:column; gap:6px; font-size:14px; color:var(--primary-text-color); }
         .vw-field select, .vw-field input { font:inherit; padding:8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); box-sizing:border-box; width:100%; }
+        .vw-check { display:flex; align-items:center; gap:8px; font-size:14px; color:var(--primary-text-color); }
         .fde-hint { font-size:12px; color:var(--secondary-text-color); }
         .fde-head { font-size:13px; font-weight:600; color:var(--primary-text-color); padding-top:10px; border-top:1px solid var(--divider-color); }
       </style>
@@ -819,6 +822,8 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
               <option value="saturday">Saturday</option>
             </select>
           </label>
+          <label class="vw-check"><input type="checkbox" id="vw-cache"> Show saved events right away after a reload</label>
+          <div class="fde-hint">Keeps a copy of event details in the browser of every device that opens this dashboard, for up to 7 days. Leave off for shared or public devices.</div>
           <div class="fde-head">Day view</div>
           <div id="vw-day"></div>
           <div class="fde-head">Weekly view</div>
@@ -856,6 +861,7 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
     this.shadowRoot.getElementById('vw-default').addEventListener('change', setView);
     this.shadowRoot.getElementById('vw-idle').addEventListener('input', setView);
     this.shadowRoot.getElementById('vw-weekstart').addEventListener('change', (ev) => setOption('week_start', ev.target.value));
+    this.shadowRoot.getElementById('vw-cache').addEventListener('change', (ev) => setOption('cache_events', ev.target.checked));
     this._calendarsEditor.addEventListener('calendars-changed', (ev) => {
       ev.stopPropagation();
       setOption('calendars', ev.detail.value.length ? ev.detail.value : '');
@@ -921,6 +927,7 @@ class HearthlikeCalendarCardEditor extends HTMLElement {
     const wantIdle = this._config.idle_timeout ? String(this._config.idle_timeout) : '';
     if (idle.value !== wantIdle && this.shadowRoot.activeElement !== idle) idle.value = wantIdle;
     this.shadowRoot.getElementById('vw-weekstart').value = this._config.week_start || '';
+    this.shadowRoot.getElementById('vw-cache').checked = this._config.cache_events === true;
     this._renderPeople();
     this._setActiveTab(this._activeTab);
   }

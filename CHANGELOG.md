@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- Calendar views show changes made through Home Assistant as they happen, and ask local, Google and remote calendars only every 5 minutes otherwise. Other calendars (CalDAV, for one) are still checked every 30 seconds.
+- `cache_events` (off by default): show the last loaded events right after a reload.
 - Day view: `visible_hours` sets how many hours fit on screen (24 shows the whole day without scrolling), also in the editor.
 - Calendars are listed once, in a shared `calendars` list (entity, name, color, icon, `person`, `shared`) that every view and the add-event button use, with a compact Calendars tab in the editor (one collapsed line per calendar, a single "Shows in" choice, and an Add all Home Assistant calendars button). A calendar's `person` (one or several) puts it in each person's Day column, `group` makes a column that is not a person, and `shared` calendars appear in every column.
 - Day view: one column per person (or per calendar), with the person's name and photo in the column header.
