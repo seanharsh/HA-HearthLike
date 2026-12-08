@@ -1,156 +1,289 @@
+// hearthlike-fab-card.js
+//
+// A floating "+" button that opens a dialog to add a calendar event. The calendar card has the same button built in;
+// this one is for dashboards that show the day, week or month cards on their own.
+//
+// Config: calendars (optional) - the calendars the dialog offers, as entity ids or { entity } objects. Without it,
+// every calendar in Home Assistant is offered.
+
 class HearthlikeFabCard extends HTMLElement {
   static getStubConfig() {
     return {};
   }
-  setConfig(e) {
-    (this._config = e || {}),
-      this.shadowRoot || this.attachShadow({ mode: "open" }),
-      (this._dialogOpen = !1),
-      this._render();
+
+  setConfig(config) {
+    this._config = config || {};
+    if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+    this._dialogOpen = false;
+    this._render();
   }
-  set hass(e) {
-    this._hass = e;
+
+  set hass(hass) {
+    this._hass = hass;
   }
+
   getCardSize() {
     return 0;
   }
-  _esc(e) {
-    return String(null == e ? "" : e).replace(
-      /[&<>"']/g,
-      (e) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[e],
-    );
+
+  _esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
   }
-  _pad(e) {
-    return String(e).padStart(2, "0");
+
+  _pad(n) {
+    return String(n).padStart(2, '0');
   }
+
   _todayStr() {
-    const e = new Date();
-    return e.getFullYear() + "-" + this._pad(e.getMonth() + 1) + "-" + this._pad(e.getDate());
+    const d = new Date();
+    return d.getFullYear() + '-' + this._pad(d.getMonth() + 1) + '-' + this._pad(d.getDate());
   }
+
+  // The next half hour, as HH:mm (never past 23).
   _nowTimeStr() {
-    const e = new Date();
-    let t = e.getMinutes() < 30 ? 30 : 0,
-      a = e.getHours() + (e.getMinutes() < 30 ? 0 : 1);
-    return a > 23 && (a = 23), this._pad(a) + ":" + this._pad(t);
+    const d = new Date();
+    const minutes = d.getMinutes() < 30 ? 30 : 0;
+    let hours = d.getHours() + (d.getMinutes() < 30 ? 0 : 1);
+    if (hours > 23) hours = 23;
+    return this._pad(hours) + ':' + this._pad(minutes);
   }
-  _addOneDay(e) {
-    const t = new Date(e + "T00:00:00");
-    return (
-      t.setDate(t.getDate() + 1),
-      t.getFullYear() + "-" + this._pad(t.getMonth() + 1) + "-" + this._pad(t.getDate())
-    );
+
+  _addOneDay(ymd) {
+    const d = new Date(ymd + 'T00:00:00');
+    d.setDate(d.getDate() + 1);
+    return d.getFullYear() + '-' + this._pad(d.getMonth() + 1) + '-' + this._pad(d.getDate());
   }
+
+  // The calendars the dialog offers: the configured ones, or every calendar in Home Assistant.
   _calendarEntities() {
     if (!this._hass) return [];
-    const e = this._config && Array.isArray(this._config.calendars) ? this._config.calendars : null;
-    return e
-      ? e
-          .map((e) => ("string" == typeof e ? e : e && (e.entity || e.entity_id)))
-          .filter((e) => e && this._hass.states[e])
-          .map((e) => ({
-            id: e,
-            name:
-              (this._hass.states[e].attributes && this._hass.states[e].attributes.friendly_name) ||
-              e,
-          }))
-      : Object.keys(this._hass.states)
-          .filter((e) => e.startsWith("calendar."))
-          .map((e) => ({
-            id: e,
-            name:
-              (this._hass.states[e].attributes && this._hass.states[e].attributes.friendly_name) ||
-              e,
-          }));
+    const toOption = (id) => ({
+      id,
+      name: (this._hass.states[id].attributes && this._hass.states[id].attributes.friendly_name) || id,
+    });
+    const configured = this._config && Array.isArray(this._config.calendars) ? this._config.calendars : null;
+    if (configured) {
+      return configured
+        .map((c) => (typeof c === 'string' ? c : c && (c.entity || c.entity_id)))
+        .filter((id) => id && this._hass.states[id])
+        .map(toOption);
+    }
+    return Object.keys(this._hass.states)
+      .filter((id) => id.startsWith('calendar.'))
+      .map(toOption);
   }
+
   _closeAddDialog() {
-    const e = this.shadowRoot.querySelector("ha-dialog.hearthlike-add-dialog");
-    e && e.remove(), (this._dialogOpen = !1);
+    const existing = this.shadowRoot.querySelector('ha-dialog.hearthlike-add-dialog');
+    if (existing) existing.remove();
+    this._dialogOpen = false;
   }
+
   _openAddDialog() {
     if (this._dialogOpen) return;
     this._closeAddDialog();
-    const e = this._calendarEntities(),
-      t = this._todayStr(),
-      a = this._nowTimeStr(),
-      [n, s] = a.split(":").map(Number);
-    let i = n + 1;
-    i > 23 && (i = 23);
-    const r = this._pad(i) + ":" + this._pad(s),
-      l = document.createElement("ha-dialog");
-    (l.className = "hearthlike-add-dialog"),
-      // Newer ha-dialog takes headerTitle; older releases use the slotted header below.
-      (l.headerTitle = "Add Event"),
-      (l.innerHTML = `\n      <ha-dialog-header slot="heading">\n        <span slot="title">Add Event</span>\n      </ha-dialog-header>\n      <div class="af-content">\n        <label class="af-field">\n          <span class="af-label">Calendar</span>\n          <select class="af-input" id="af-cal">\n            ${e.map((e) => `<option value="${this._esc(e.id)}">${this._esc(e.name)}</option>`).join("")}\n          </select>\n        </label>\n        <label class="af-field">\n          <span class="af-label">Title</span>\n          <input class="af-input" id="af-title" type="text" placeholder="Event title" />\n        </label>\n        <label class="af-checkrow">\n          <input type="checkbox" id="af-allday" />\n          <span>All day</span>\n        </label>\n        <div class="af-row">\n          <label class="af-field">\n            <span class="af-label">Start date</span>\n            <input class="af-input" id="af-start-date" type="date" value="${t}" />\n          </label>\n          <label class="af-field" id="af-start-time-wrap">\n            <span class="af-label">Start time</span>\n            <input class="af-input" id="af-start-time" type="time" value="${a}" />\n          </label>\n        </div>\n        <div class="af-row">\n          <label class="af-field">\n            <span class="af-label">End date</span>\n            <input class="af-input" id="af-end-date" type="date" value="${t}" />\n          </label>\n          <label class="af-field" id="af-end-time-wrap">\n            <span class="af-label">End time</span>\n            <input class="af-input" id="af-end-time" type="time" value="${r}" />\n          </label>\n        </div>\n        <label class="af-field">\n          <span class="af-label">Description</span>\n          <textarea class="af-input" id="af-desc" rows="2"></textarea>\n        </label>\n        <div class="af-error" id="af-error"></div>\n        <div class="af-actions">\n          <button class="af-btn af-btn-text" id="af-cancel">Cancel</button>\n          <button class="af-btn af-btn-filled" id="af-save">Add</button>\n        </div>\n      </div>\n    `),
-      this.shadowRoot.appendChild(l),
-      (l.open = !0),
-      (this._dialogOpen = !0),
-      l.addEventListener("closed", () => {
-        l.remove(), (this._dialogOpen = !1);
-      });
-    const d = l.querySelector("#af-allday"),
-      o = l.querySelector("#af-start-time-wrap"),
-      c = l.querySelector("#af-end-time-wrap"),
-      p = () => {
-        const e = d.checked;
-        (o.style.display = e ? "none" : ""), (c.style.display = e ? "none" : "");
-      };
-    d.addEventListener("change", p),
-      p(),
-      l.querySelector("#af-cancel").addEventListener("click", () => this._closeAddDialog()),
-      l.querySelector("#af-save").addEventListener("click", () => this._submitAddDialog(l));
+    const calendars = this._calendarEntities();
+    const today = this._todayStr();
+    const startTime = this._nowTimeStr();
+    // The event ends an hour after it starts.
+    const [startHour, startMinute] = startTime.split(':').map(Number);
+    const endHour = Math.min(startHour + 1, 23);
+    const endTime = this._pad(endHour) + ':' + this._pad(startMinute);
+    const dlg = document.createElement('ha-dialog');
+    dlg.className = 'hearthlike-add-dialog';
+    // Newer ha-dialog takes headerTitle; older releases use the slotted header below.
+    dlg.headerTitle = 'Add Event';
+    dlg.innerHTML = `
+      <ha-dialog-header slot="heading">
+        <span slot="title">Add Event</span>
+      </ha-dialog-header>
+      <div class="af-content">
+        <label class="af-field">
+          <span class="af-label">Calendar</span>
+          <select class="af-input" id="af-cal">
+            ${calendars.map((c) => `<option value="${this._esc(c.id)}">${this._esc(c.name)}</option>`).join('')}
+          </select>
+        </label>
+        <label class="af-field">
+          <span class="af-label">Title</span>
+          <input class="af-input" id="af-title" type="text" placeholder="Event title" />
+        </label>
+        <label class="af-checkrow">
+          <input type="checkbox" id="af-allday" />
+          <span>All day</span>
+        </label>
+        <div class="af-row">
+          <label class="af-field">
+            <span class="af-label">Start date</span>
+            <input class="af-input" id="af-start-date" type="date" value="${today}" />
+          </label>
+          <label class="af-field" id="af-start-time-wrap">
+            <span class="af-label">Start time</span>
+            <input class="af-input" id="af-start-time" type="time" value="${startTime}" />
+          </label>
+        </div>
+        <div class="af-row">
+          <label class="af-field">
+            <span class="af-label">End date</span>
+            <input class="af-input" id="af-end-date" type="date" value="${today}" />
+          </label>
+          <label class="af-field" id="af-end-time-wrap">
+            <span class="af-label">End time</span>
+            <input class="af-input" id="af-end-time" type="time" value="${endTime}" />
+          </label>
+        </div>
+        <label class="af-field">
+          <span class="af-label">Description</span>
+          <textarea class="af-input" id="af-desc" rows="2"></textarea>
+        </label>
+        <div class="af-error" id="af-error"></div>
+        <div class="af-actions">
+          <button class="af-btn af-btn-text" id="af-cancel">Cancel</button>
+          <button class="af-btn af-btn-filled" id="af-save">Add</button>
+        </div>
+      </div>
+    `;
+    this.shadowRoot.appendChild(dlg);
+    dlg.open = true;
+    this._dialogOpen = true;
+    dlg.addEventListener('closed', () => {
+      dlg.remove();
+      this._dialogOpen = false;
+    });
+    // Hiding the times while "All day" is ticked.
+    const alldayEl = dlg.querySelector('#af-allday');
+    const startTimeWrap = dlg.querySelector('#af-start-time-wrap');
+    const endTimeWrap = dlg.querySelector('#af-end-time-wrap');
+    const syncAllDay = () => {
+      const isAllDay = alldayEl.checked;
+      startTimeWrap.style.display = isAllDay ? 'none' : '';
+      endTimeWrap.style.display = isAllDay ? 'none' : '';
+    };
+    alldayEl.addEventListener('change', syncAllDay);
+    syncAllDay();
+    dlg.querySelector('#af-cancel').addEventListener('click', () => this._closeAddDialog());
+    dlg.querySelector('#af-save').addEventListener('click', () => this._submitAddDialog(dlg));
   }
-  async _submitAddDialog(e) {
-    const t = e.querySelector("#af-error");
-    t.textContent = "";
-    const a = e.querySelector("#af-cal").value,
-      n = e.querySelector("#af-title").value.trim(),
-      s = e.querySelector("#af-allday").checked,
-      i = e.querySelector("#af-start-date").value,
-      r = e.querySelector("#af-end-date").value,
-      l = e.querySelector("#af-start-time").value,
-      d = e.querySelector("#af-end-time").value,
-      o = e.querySelector("#af-desc").value;
-    if (!a) return void (t.textContent = "No calendar available.");
-    if (!n) return void (t.textContent = "Title is required.");
-    const c = { entity_id: a, summary: n };
-    if ((o && (c.description = o), s)) {
-      if (!i) return void (t.textContent = "Start date is required.");
-      const e = r && r > i ? this._addOneDay(r) : this._addOneDay(i);
-      (c.start_date = i), (c.end_date = e);
+
+  async _submitAddDialog(dlg) {
+    const errorEl = dlg.querySelector('#af-error');
+    errorEl.textContent = '';
+    const entityId = dlg.querySelector('#af-cal').value;
+    const title = dlg.querySelector('#af-title').value.trim();
+    const isAllDay = dlg.querySelector('#af-allday').checked;
+    const startDate = dlg.querySelector('#af-start-date').value;
+    const endDate = dlg.querySelector('#af-end-date').value;
+    const startTime = dlg.querySelector('#af-start-time').value;
+    const endTime = dlg.querySelector('#af-end-time').value;
+    const description = dlg.querySelector('#af-desc').value;
+
+    if (!entityId) {
+      errorEl.textContent = 'No calendar available.';
+      return;
+    }
+    if (!title) {
+      errorEl.textContent = 'Title is required.';
+      return;
+    }
+
+    const data = { entity_id: entityId, summary: title };
+    if (description) data.description = description;
+    if (isAllDay) {
+      if (!startDate) {
+        errorEl.textContent = 'Start date is required.';
+        return;
+      }
+      // An all-day event's end date is the day after its last day.
+      const effectiveEnd = endDate && endDate > startDate ? this._addOneDay(endDate) : this._addOneDay(startDate);
+      data.start_date = startDate;
+      data.end_date = effectiveEnd;
     } else {
-      if (!(i && l && r && d))
-        return void (t.textContent = "Start and end date/time are required.");
-      const e = i + "T" + l + ":00";
-      let a = r + "T" + d + ":00";
-      if (a <= e) return void (t.textContent = "End must be after start.");
-      (c.start_date_time = e), (c.end_date_time = a);
+      if (!(startDate && startTime && endDate && endTime)) {
+        errorEl.textContent = 'Start and end date/time are required.';
+        return;
+      }
+      const start = startDate + 'T' + startTime + ':00';
+      const end = endDate + 'T' + endTime + ':00';
+      if (end <= start) {
+        errorEl.textContent = 'End must be after start.';
+        return;
+      }
+      data.start_date_time = start;
+      data.end_date_time = end;
     }
+
     try {
-      await this._hass.callService("calendar", "create_event", c),
-        this._closeAddDialog(),
-        (window.__hearthlikeCalendarUpdatedAt = Date.now()),
-        window.dispatchEvent(new CustomEvent("hearthlike-calendar-updated"));
+      await this._hass.callService('calendar', 'create_event', data);
+      this._closeAddDialog();
+      // A persistent marker as well as an event, so day, week and month cards on a tab that isn't showing
+      // also load again when they come back.
+      window.__hearthlikeCalendarUpdatedAt = Date.now();
+      window.dispatchEvent(new CustomEvent('hearthlike-calendar-updated'));
     } catch (e) {
-      t.textContent = "Failed to create event: " + (e && e.message ? e.message : "unknown error");
+      errorEl.textContent = 'Failed to create event: ' + (e && e.message ? e.message : 'unknown error');
     }
   }
+
   _render() {
-    this.shadowRoot &&
-      ((this.shadowRoot.innerHTML =
-        '\n      <style>\n        :host {\n          position: relative;\n          display: block;\n          width: 100%;\n          height: 100%;\n          pointer-events: none;\n        }\n        .fab {\n          position: absolute;\n          right: 20px;\n          bottom: 20px;\n          width: 60px;\n          height: 60px;\n          border-radius: 50%;\n          border: none;\n          background: var(--hearthlike-fab-color, var(--primary-color, #14b8a6));\n          color: var(--hearthlike-fab-icon-color, var(--text-primary-color, #fff));\n          font-size: 30px;\n          line-height: 1;\n          display: flex;\n          align-items: center;\n          justify-content: center;\n          cursor: pointer;\n          box-shadow: 0 4px 12px rgba(0,0,0,0.35);\n          pointer-events: auto;\n          z-index: 10;\n        }\n        .fab:active { transform: scale(0.95); }\n        ha-dialog { pointer-events: auto; }\n        .af-content { display:flex; flex-direction:column; gap:14px; padding:8px 24px 4px; min-width:280px; color:var(--primary-text-color); }\n        .af-row { display:flex; gap:12px; }\n        .af-row .af-field { flex:1; }\n        .af-field { display:flex; flex-direction:column; gap:4px; font-size:13px; }\n        .af-label { color:var(--secondary-text-color); }\n        .af-input { font:inherit; font-size:15px; padding:6px 8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color, #1c1c1c); color:var(--primary-text-color); }\n        .af-checkrow { display:flex; align-items:center; gap:8px; font-size:14px; }\n        .af-error { color:#e24b4a; font-size:13px; min-height:16px; }\n        .af-actions { display:flex; justify-content:flex-end; gap:8px; padding:8px 0 4px; }\n        .af-btn { font:inherit; font-size:14px; font-weight:600; padding:8px 16px; border-radius:6px; border:none; cursor:pointer; }\n        .af-btn-text { background:none; color:var(--primary-color, #14b8a6); }\n        .af-btn-filled { background:var(--hearthlike-fab-color, var(--primary-color, #14b8a6)); color:var(--hearthlike-fab-icon-color, var(--text-primary-color, #fff)); }\n      </style>\n      <button class="fab" id="fab-btn" aria-label="Add event"><svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button>\n    '),
-      this.shadowRoot
-        .getElementById("fab-btn")
-        .addEventListener("click", () => this._openAddDialog()));
+    if (!this.shadowRoot) return;
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host {
+          position: relative;
+          display: block;
+          width: 100%;
+          height: 100%;
+          pointer-events: none;
+        }
+        .fab {
+          position: absolute;
+          right: 20px;
+          bottom: 20px;
+          width: 60px;
+          height: 60px;
+          border-radius: 50%;
+          border: none;
+          background: var(--hearthlike-fab-color, var(--primary-color, #14b8a6));
+          color: var(--hearthlike-fab-icon-color, var(--text-primary-color, #fff));
+          font-size: 30px;
+          line-height: 1;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+          pointer-events: auto;
+          z-index: 10;
+        }
+        .fab:active { transform: scale(0.95); }
+        ha-dialog { pointer-events: auto; }
+        .af-content { display:flex; flex-direction:column; gap:14px; padding:8px 24px 4px; min-width:280px; color:var(--primary-text-color); }
+        .af-row { display:flex; gap:12px; }
+        .af-row .af-field { flex:1; }
+        .af-field { display:flex; flex-direction:column; gap:4px; font-size:13px; }
+        .af-label { color:var(--secondary-text-color); }
+        .af-input { font:inherit; font-size:15px; padding:6px 8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color, #1c1c1c); color:var(--primary-text-color); }
+        .af-checkrow { display:flex; align-items:center; gap:8px; font-size:14px; }
+        .af-error { color:#e24b4a; font-size:13px; min-height:16px; }
+        .af-actions { display:flex; justify-content:flex-end; gap:8px; padding:8px 0 4px; }
+        .af-btn { font:inherit; font-size:14px; font-weight:600; padding:8px 16px; border-radius:6px; border:none; cursor:pointer; }
+        .af-btn-text { background:none; color:var(--primary-color, #14b8a6); }
+        .af-btn-filled { background:var(--hearthlike-fab-color, var(--primary-color, #14b8a6)); color:var(--hearthlike-fab-icon-color, var(--text-primary-color, #fff)); }
+      </style>
+      <button class="fab" id="fab-btn" aria-label="Add event"><svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button>
+    `;
+    this.shadowRoot.getElementById('fab-btn').addEventListener('click', () => this._openAddDialog());
   }
 }
-if (!customElements.get("hearthlike-fab-card"))
-  customElements.define("hearthlike-fab-card", HearthlikeFabCard);
+if (!customElements.get('hearthlike-fab-card')) customElements.define('hearthlike-fab-card', HearthlikeFabCard);
 window.customCards = window.customCards || [];
-if (!window.customCards.some((c) => c.type === "hearthlike-fab-card"))
+if (!window.customCards.some((c) => c.type === 'hearthlike-fab-card'))
   window.customCards.push({
-    type: "hearthlike-fab-card",
-    name: "HearthLike Add-Event FAB",
-    description: "Floating add-event button, inspired by Hearth Display",
+    type: 'hearthlike-fab-card',
+    name: 'HearthLike Add-Event FAB',
+    description: 'Floating add-event button, inspired by Hearth Display',
   });
 
 // Version banner. dist/build.sh fills in the version from CHANGELOG.md; unbundled or unreleased shows "dev".

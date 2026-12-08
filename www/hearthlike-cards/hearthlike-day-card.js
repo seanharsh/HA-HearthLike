@@ -1,111 +1,144 @@
+// hearthlike-day-card.js
+//
+// One day as an hourly grid with a column per person (or group, or single calendar), an all-day row above it and a
+// now-line. Used on its own, or as the Day tab of hearthlike-calendar-card, which passes it the shared calendar list.
+//
+// Config: calendars, people (the order of the columns), hour_start, hour_end, px_per_hour, visible_hours,
+// cache_events. See the calendar card's header comment for the calendar options.
+
 class HearthlikeDayCard extends HTMLElement {
-  _DEFAULT_PALETTE = [
-    "#378ADD",
-    "#E67E22",
-    "#8E44AD",
-    "#27AE60",
-    "#E74C3C",
-    "#16A085",
-    "#F39C12",
-    "#2980B9",
-  ];
+  _DEFAULT_PALETTE = ['#378ADD', '#E67E22', '#8E44AD', '#27AE60', '#E74C3C', '#16A085', '#F39C12', '#2980B9'];
+
   static getStubConfig() {
     return {};
   }
+
   static getConfigElement() {
-    return document.createElement("hearthlike-day-card-editor");
+    return document.createElement('hearthlike-day-card-editor');
   }
-  setConfig(e) {
-    (e = e || {}),
-      (this._config = {
-        hour_start: e.hour_start ?? 0,
-        hour_end: e.hour_end ?? 24,
-        px_per_hour: e.px_per_hour ?? 80,
-        // Hours of the day that fit on screen at once; unset picks one from the card's height.
-        visible_hours: Number(e.visible_hours) > 0 ? Number(e.visible_hours) : null,
-        title: e.title,
-        calendars: this._withColors(Array.isArray(e.calendars) ? e.calendars.filter((c) => c && c.entity) : []),
-        people: Array.isArray(e.people) ? e.people : [],
-        // Keep a copy of the last loaded events in this browser, to show right after a reload.
-        cache_events: !0 === e.cache_events,
-      }),
-      (this._pinnedToday = !0),
-      (this._selectedDate = this._startOfDay(new Date())),
-      (this._events = null),
-      (this._fetchedKey = null),
-      (this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt || 0),
-      (this._userScrolled = !1),
-      (this._lastScrollTop = null),
-      (this._pxPerHour = null),
-      this.shadowRoot || (this.attachShadow({ mode: "open" }), this._watchIconErrors()),
-      this._render();
+
+  setConfig(config) {
+    config = config || {};
+    this._config = {
+      hour_start: config.hour_start ?? 0,
+      hour_end: config.hour_end ?? 24,
+      px_per_hour: config.px_per_hour ?? 80,
+      // Hours of the day that fit on screen at once; unset picks one from the card's height.
+      visible_hours: Number(config.visible_hours) > 0 ? Number(config.visible_hours) : null,
+      title: config.title,
+      calendars: this._withColors(Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : []),
+      people: Array.isArray(config.people) ? config.people : [],
+      // Keep a copy of the last loaded events in this browser, to show right after a reload.
+      cache_events: config.cache_events === true,
+    };
+    this._pinnedToday = true;
+    this._selectedDate = this._startOfDay(new Date());
+    this._events = null;
+    this._fetchedKey = null;
+    // The last "hearthlike-calendar-updated" signal this card has acted on (see _maybeFetch). It is a persistent
+    // marker on window rather than a one-shot event, so it still works for a card that wasn't mounted (on another
+    // tab) when an event was added.
+    this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt || 0;
+    // Until the viewer scrolls, every render re-centers the grid on the current time.
+    this._userScrolled = false;
+    this._lastScrollTop = null;
+    this._pxPerHour = null;
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: 'open' });
+      this._watchIconErrors();
+    }
+    this._render();
   }
-  _computeDynamicPxPerHour(e) {
+
+  // Pixels per hour so that the hours wanted on screen fill the grid's height.
+  _computeDynamicPxPerHour(availableHeight) {
     const hours = this._config.visible_hours;
-    if (hours) return Math.max(16, e / Math.min(hours, this._config.hour_end - this._config.hour_start));
-    return e / (3 + 6 * Math.max(0, Math.min(1, (e - 300) / 700)));
+    if (hours) return Math.max(16, availableHeight / Math.min(hours, this._config.hour_end - this._config.hour_start));
+    // Otherwise 3 hours fit on a short card, up to 9 on a tall one.
+    return availableHeight / (3 + 6 * Math.max(0, Math.min(1, (availableHeight - 300) / 700)));
   }
-  set hass(e) {
+
+  set hass(hass) {
     // Lets the stylesheet soften the past-event dimming on light themes.
-    this.toggleAttribute("light", !!(e && e.themes && !1 === e.themes.darkMode));
-    (this._hass = e), this._startTicking(), this._maybeFetch();
+    this.toggleAttribute('light', !!(hass && hass.themes && hass.themes.darkMode === false));
+    this._hass = hass;
+    this._startTicking();
+    this._maybeFetch();
   }
+
   connectedCallback() {
-    this._startTicking(),
-      (this._userScrolled = !1),
-      (this._lastScrollTop = null),
-      this._render(),
-      this._onCalendarUpdated ||
-        ((this._onCalendarUpdated = () => this._forceRefresh()),
-        window.addEventListener("hearthlike-calendar-updated", this._onCalendarUpdated));
-  }
-  disconnectedCallback() {
-    this._interval && clearInterval(this._interval),
-      (this._tickStarted = !1),
-      this._live && this._live.stop(),
-      this._resizeObserver && this._resizeObserver.disconnect(),
-      this._onCalendarUpdated &&
-        (window.removeEventListener("hearthlike-calendar-updated", this._onCalendarUpdated),
-        (this._onCalendarUpdated = null));
-  }
-  _forceRefresh() {
-    (this._load = null), this._maybeFetch(!0);
-  }
-  // The calendar card turns this off for the views that aren't showing: they neither load nor redraw.
-  set active(on) {
-    if (!on) (this._inactive = !0), this._live && this._live.stop();
-    else if (this._inactive) {
-      (this._inactive = !1), this._stale && this._render(), this._maybeFetch(!0);
+    this._startTicking();
+    // Reattaching resets a scrollable element to the top, so coming back means starting from the current time again.
+    this._userScrolled = false;
+    this._lastScrollTop = null;
+    this._render();
+    if (!this._onCalendarUpdated) {
+      this._onCalendarUpdated = () => this._forceRefresh();
+      window.addEventListener('hearthlike-calendar-updated', this._onCalendarUpdated);
     }
   }
+
+  disconnectedCallback() {
+    if (this._interval) clearInterval(this._interval);
+    this._tickStarted = false;
+    if (this._live) this._live.stop();
+    if (this._resizeObserver) this._resizeObserver.disconnect();
+    if (this._onCalendarUpdated) {
+      window.removeEventListener('hearthlike-calendar-updated', this._onCalendarUpdated);
+      this._onCalendarUpdated = null;
+    }
+  }
+
+  // Called after an event is added, edited or deleted, so the change shows without waiting for the next check.
+  _forceRefresh() {
+    this._load = null;
+    this._maybeFetch(true);
+  }
+
+  // The calendar card turns this off for the views that aren't showing: they neither load nor redraw.
+  set active(on) {
+    if (!on) {
+      this._inactive = true;
+      if (this._live) this._live.stop();
+    } else if (this._inactive) {
+      this._inactive = false;
+      if (this._stale) this._render();
+      this._maybeFetch(true);
+    }
+  }
+
   // Back on the dashboard after being away: start on today again, or refresh if already there.
   resume() {
-    this._dateKey(this._selectedDate) !== this._dateKey(new Date())
-      ? this._goToday()
-      : this._maybeFetch(!0);
+    if (this._dateKey(this._selectedDate) !== this._dateKey(new Date())) this._goToday();
+    else this._maybeFetch(true);
   }
+
   getCardSize() {
     return 10;
   }
+
   // The calendars to show: the configured list, or every calendar in Home Assistant.
   _getCalendars() {
     if (this._config.calendars && this._config.calendars.length) return this._config.calendars;
     if (!this._hass || !this._hass.states) return [];
     return Object.keys(this._hass.states)
-      .filter((e) => e.startsWith("calendar."))
+      .filter((id) => id.startsWith('calendar.'))
       .sort()
       .map((entity, i) => ({
         entity,
         color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length],
       }));
   }
+
   // A calendar listed without a color gets one from the palette, by its place in the list.
   _withColors(calendars) {
     return calendars.map((c, i) => (c.color ? c : { ...c, color: this._DEFAULT_PALETTE[i % this._DEFAULT_PALETTE.length] }));
   }
+
   _calendarFor(entityId) {
     return this._getCalendars().find((c) => c.entity === entityId);
   }
+
   // Hidden by the calendar card's filter: whole calendars, and whole columns (a person or group).
   // They stay loaded, so showing them again needs no request.
   setHidden(calendars, columns) {
@@ -113,101 +146,112 @@ class HearthlikeDayCard extends HTMLElement {
     this._hiddenColumns = new Set(columns || []);
     this._render();
   }
+
   _personName(person) {
-    const p = (this._config.people || []).find((x) => x && x.entity === person);
-    if (p && p.name) return p.name;
+    const listed = (this._config.people || []).find((p) => p && p.entity === person);
+    if (listed && listed.name) return listed.name;
     const st = this._hass && this._hass.states && this._hass.states[person];
     return (st && st.attributes && st.attributes.friendly_name) || person;
   }
+
   _personPhoto(person) {
     const st = this._hass && this._hass.states && this._hass.states[person];
-    return (st && st.attributes && st.attributes.entity_picture) || "";
+    return (st && st.attributes && st.attributes.entity_picture) || '';
   }
+
   // One column per person (all their calendars together), one per group name, and one per calendar that has
   // neither. A calendar can list several people (it then appears in each of their columns). Shared calendars
   // have no column of their own: they appear in every column (or, with no other columns at all, each gets its own).
   // Order: people listed in "people", other people, then groups and single calendars.
+  // all: include hidden columns and calendars too (what has to be loaded).
   _getColumns(all) {
-    const calendars = this._getCalendars(),
-      columns = [],
-      byKey = new Map(),
-      add = (key, init, entity) => {
-        let col = byKey.get(key);
-        if (!col) byKey.set(key, (col = { key, entities: [], ...init })), columns.push(col);
-        col.entities.push(entity);
-      };
+    const calendars = this._getCalendars();
+    const columns = [];
+    const byKey = new Map();
+    const add = (key, init, entity) => {
+      let col = byKey.get(key);
+      if (!col) {
+        col = { key, entities: [], ...init };
+        byKey.set(key, col);
+        columns.push(col);
+      }
+      col.entities.push(entity);
+    };
+    const listedPeople = this._config.people || [];
     for (const cal of calendars) {
       if (cal.shared) continue;
       const people = [].concat(cal.person || []).filter(Boolean);
-      people.forEach((person) =>
+      people.forEach((person) => {
         // The header dot uses the person's own color from "people", else their first calendar's.
+        const listed = listedPeople.find((p) => p && p.entity === person) || {};
         add(
           person,
-          {
-            person,
-            name: this._personName(person),
-            photo: this._personPhoto(person),
-            color: ((this._config.people || []).find((x) => x && x.entity === person) || {}).color || cal.color,
-          },
+          { person, name: this._personName(person), photo: this._personPhoto(person), color: listed.color || cal.color },
           cal.entity,
-        ),
-      );
-      if (cal.group) add("group:" + cal.group, { name: cal.group, color: cal.color }, cal.entity);
-      if (!people.length && !cal.group)
+        );
+      });
+      if (cal.group) add('group:' + cal.group, { name: cal.group, color: cal.color }, cal.entity);
+      if (!people.length && !cal.group) {
         add(cal.entity, { name: cal.name || this._calendarName(cal.entity), color: cal.color }, cal.entity);
+      }
     }
-    const listed = this._config.people || [],
-      rank = (c) => {
-        if (!c.person) return 1e6;
-        const i = listed.findIndex((x) => x && x.entity === c.person);
-        return i < 0 ? 1e3 : i;
-      };
+    const rank = (col) => {
+      if (!col.person) return 1e6;
+      const i = listedPeople.findIndex((p) => p && p.entity === col.person);
+      return i < 0 ? 1e3 : i;
+    };
     columns.sort((a, b) => rank(a) - rank(b));
     const shared = calendars.filter((c) => c.shared);
-    if (!columns.length)
-      shared.forEach((c) =>
-        columns.push({ key: c.entity, name: c.name || this._calendarName(c.entity), color: c.color, entities: [c.entity] }),
-      );
-    else columns.forEach((col) => col.entities.push(...shared.map((c) => c.entity)));
+    if (!columns.length) {
+      shared.forEach((c) => {
+        columns.push({ key: c.entity, name: c.name || this._calendarName(c.entity), color: c.color, entities: [c.entity] });
+      });
+    } else {
+      columns.forEach((col) => col.entities.push(...shared.map((c) => c.entity)));
+    }
     if (all || !this._hidden) return columns;
     return columns
       .filter((col) => !this._hiddenColumns.has(col.key))
-      .map((col) => ({ ...col, entities: col.entities.filter((e) => !this._hidden.has(e)) }))
+      .map((col) => ({ ...col, entities: col.entities.filter((entity) => !this._hidden.has(entity)) }))
       .filter((col) => col.entities.length);
   }
-  _startOfDay(e) {
-    const t = new Date(e);
-    return t.setHours(0, 0, 0, 0), t;
+
+  _startOfDay(d) {
+    const x = new Date(d);
+    x.setHours(0, 0, 0, 0);
+    return x;
   }
-  _dateKey(e) {
-    return e.getFullYear() + "-" + e.getMonth() + "-" + e.getDate();
+
+  _dateKey(d) {
+    return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
   }
-  _localYMD(e) {
-    return (
-      e.getFullYear() +
-      "-" +
-      String(e.getMonth() + 1).padStart(2, "0") +
-      "-" +
-      String(e.getDate()).padStart(2, "0")
-    );
+
+  _localYMD(d) {
+    return d.getFullYear() + '-' + this._pad(d.getMonth() + 1) + '-' + this._pad(d.getDate());
   }
+
   _startTicking() {
-    this._tickStarted ||
-      ((this._tickStarted = !0),
-      (this._interval = setInterval(() => {
-        if (this._pinnedToday) {
-          const e = this._startOfDay(new Date());
-          e.getTime() !== this._selectedDate.getTime() &&
-            ((this._selectedDate = e), (this._events = null));
+    if (this._tickStarted) return;
+    this._tickStarted = true;
+    this._interval = setInterval(() => {
+      // Pinned to today: roll over at midnight.
+      if (this._pinnedToday) {
+        const today = this._startOfDay(new Date());
+        if (today.getTime() !== this._selectedDate.getTime()) {
+          this._selectedDate = today;
+          this._events = null;
         }
-        this._maybeFetch("tick"), this._render();
-      }, 3e4)));
+      }
+      this._maybeFetch('tick');
+      this._render();
+    }, 30000);
   }
+
   // Change notices for the range on screen (see hearthlike-live-events.js). Without that file, only polling.
   _watch(start, end) {
     const Live = window.HearthlikeLiveEvents;
     if (!Live) return null;
-    if (!this._live) this._live = new Live(() => this._maybeFetch("tick"));
+    if (!this._live) this._live = new Live(() => this._maybeFetch('tick'));
     if (this.isConnected) this._live.watch(this._hass, this._getCalendars().map((c) => c.entity), start, end);
     return this._live;
   }
@@ -218,8 +262,9 @@ class HearthlikeDayCard extends HTMLElement {
     const Live = window.HearthlikeLiveEvents;
     if (!Live) return events;
     for (const entity of entities) {
-      if (!this._config.cache_events) Live.forget(this._hass, entity, start, end);
-      else {
+      if (!this._config.cache_events) {
+        Live.forget(this._hass, entity, start, end);
+      } else {
         const saved = Live.saved(this._hass, entity, start, end);
         if (saved) events[entity] = saved;
       }
@@ -228,7 +273,7 @@ class HearthlikeDayCard extends HTMLElement {
     return events;
   }
 
-  // force: re-query even when this day is already loaded. "tick" (the 30s timer and change notices) only
+  // force: re-query even when this day is already loaded. "tick" (the 30 s timer and change notices) only
   // re-queries the calendars that may have changed.
   async _maybeFetch(force) {
     if (this._inactive) return;
@@ -236,89 +281,99 @@ class HearthlikeDayCard extends HTMLElement {
       window.__hearthlikeCalendarUpdatedAt &&
       window.__hearthlikeCalendarUpdatedAt !== this._lastCalendarUpdateSeen
     ) {
-      (this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt),
-        (this._load = null),
-        (force = !0);
+      this._lastCalendarUpdateSeen = window.__hearthlikeCalendarUpdatedAt;
+      this._load = null;
+      force = true;
     }
     if (!this._hass || !this._config) return;
-    const e = this._dateKey(this._selectedDate);
-    const t = new Date(this._selectedDate),
-      n = new Date(this._selectedDate);
-    n.setDate(n.getDate() + 1);
-    const live = this._watch(t, n);
-    if (!force && this._fetchedKey === e && this._events) return;
-    this._fetchedKey = e;
+    const key = this._dateKey(this._selectedDate);
+    const start = new Date(this._selectedDate);
+    const end = new Date(this._selectedDate);
+    end.setDate(end.getDate() + 1);
+    const live = this._watch(start, end);
+    if (!force && this._fetchedKey === key && this._events) return;
+    this._fetchedKey = key;
     // One request per calendar at a time. A new day (_events cleared) or a forced refresh (_load cleared)
     // starts over, and answers to older requests are ignored.
     if (!this._load || this._load.events !== this._events) {
-      this._events || (this._events = this._savedEvents(this._getCalendars().map((c) => c.entity), t, n)),
-        (this._load = { events: this._events, busy: new Set() });
+      if (!this._events) this._events = this._savedEvents(this._getCalendars().map((c) => c.entity), start, end);
+      this._load = { events: this._events, busy: new Set() };
     }
-    const load = this._load,
-      current = () => this._load === load && this._events === load.events;
+    const load = this._load;
+    const current = () => this._load === load && this._events === load.events;
+    const entities = new Set(this._getColumns(true).flatMap((col) => col.entities));
     await Promise.all(
-      Array.from(new Set(this._getColumns(!0).flatMap((e) => e.entities))).map(async (e) => {
-        if (load.busy.has(e)) return;
-        if ("tick" === force && live && load.events[e] && !live.due(this._hass, e)) return;
-        load.busy.add(e);
-        const loaded = live && live.loading(e);
-        let ok = !1;
+      Array.from(entities).map(async (entity) => {
+        if (load.busy.has(entity)) return;
+        if (force === 'tick' && live && load.events[entity] && !live.due(this._hass, entity)) return;
+        load.busy.add(entity);
+        const loaded = live && live.loading(entity);
+        let ok = false;
         try {
-          const a =
-              "calendars/" +
-              e +
-              "?start=" +
-              encodeURIComponent(t.toISOString()) +
-              "&end=" +
-              encodeURIComponent(n.toISOString()),
-            events = (await this._hass.callApi("GET", a)) || [];
-          (ok = !0),
-            this._config.cache_events && live && window.HearthlikeLiveEvents.save(this._hass, e, t, n, events);
+          const path =
+            'calendars/' +
+            entity +
+            '?start=' +
+            encodeURIComponent(start.toISOString()) +
+            '&end=' +
+            encodeURIComponent(end.toISOString());
+          const events = (await this._hass.callApi('GET', path)) || [];
+          ok = true;
+          if (this._config.cache_events && live) window.HearthlikeLiveEvents.save(this._hass, entity, start, end, events);
           // Draw each calendar as soon as it arrives.
-          current() &&
-            JSON.stringify(load.events[e]) !== JSON.stringify(events) &&
-            ((load.events[e] = events), this._renderSoon());
-        } catch (t) {
+          if (current() && JSON.stringify(load.events[entity]) !== JSON.stringify(events)) {
+            load.events[entity] = events;
+            this._renderSoon();
+          }
+        } catch (e) {
           // Keep what we already had for this calendar; the next tick asks again.
         } finally {
-          load.busy.delete(e), loaded && loaded(ok) && current() && this._maybeFetch("tick");
+          load.busy.delete(entity);
+          // It changed while being loaded: load it again.
+          if (loaded && loaded(ok) && current()) this._maybeFetch('tick');
         }
-      }),
+      })
     );
   }
+
   // Calendars that answer close together share one redraw.
   _renderSoon() {
-    this._renderTimer ||
-      (this._renderTimer = setTimeout(() => {
-        (this._renderTimer = null), this._render();
-      }, 50));
+    if (this._renderTimer) return;
+    this._renderTimer = setTimeout(() => {
+      this._renderTimer = null;
+      this._render();
+    }, 50);
   }
-  _shiftDay(e) {
-    const t = new Date(this._selectedDate);
-    t.setDate(t.getDate() + e),
-      (this._selectedDate = this._startOfDay(t)),
-      (this._pinnedToday =
-        this._dateKey(this._selectedDate) === this._dateKey(this._startOfDay(new Date()))),
-      (this._events = null),
-      this._render(),
-      this._maybeFetch();
+
+  _shiftDay(delta) {
+    const d = new Date(this._selectedDate);
+    d.setDate(d.getDate() + delta);
+    this._selectedDate = this._startOfDay(d);
+    this._pinnedToday = this._dateKey(this._selectedDate) === this._dateKey(this._startOfDay(new Date()));
+    this._events = null;
+    this._render();
+    this._maybeFetch();
   }
+
   _goToday() {
-    (this._selectedDate = this._startOfDay(new Date())),
-      (this._pinnedToday = !0),
-      (this._events = null),
-      (this._userScrolled = !1),
-      this._render(),
-      this._maybeFetch();
+    this._selectedDate = this._startOfDay(new Date());
+    this._pinnedToday = true;
+    this._events = null;
+    this._userScrolled = false;
+    this._render();
+    this._maybeFetch();
   }
+
   _iconFor(entityId) {
-    const c = this._calendarFor(entityId);
-    return c && c.icon;
+    const cal = this._calendarFor(entityId);
+    return cal && cal.icon;
   }
+
   _colorFor(entityId, fallback) {
-    const c = this._calendarFor(entityId);
-    return (c && c.color) || fallback;
+    const cal = this._calendarFor(entityId);
+    return (cal && cal.color) || fallback;
   }
+
   // An icon image that fails to load (a wrong link, or a web page instead of the file) shows a placeholder.
   // Error events don't bubble, so this listens in the capture phase.
   _watchIconErrors() {
@@ -350,582 +405,778 @@ class HearthlikeDayCard extends HTMLElement {
     return `<span class="evicon">${this._esc(v)}</span>`;
   }
 
-  _esc(e) {
-    return String(null == e ? "" : e).replace(
-      /[&<>"']/g,
-      (e) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[e],
-    );
+  _esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
   }
-  _formatHour(e) {
-    const t = ((e % 24) + 24) % 24;
-    let n = t % 12;
-    return 0 === n && (n = 12), n + " " + (t < 12 ? "AM" : "PM");
+
+  _formatHour(h) {
+    const hh = ((h % 24) + 24) % 24;
+    const period = hh < 12 ? 'AM' : 'PM';
+    let h12 = hh % 12;
+    if (h12 === 0) h12 = 12;
+    return h12 + ' ' + period;
   }
-  _formatTime(e) {
-    const t = Math.floor(e / 60),
-      n = e % 60,
-      a = t < 12 ? "AM" : "PM";
-    let i = t % 12;
-    return 0 === i && (i = 12), i + (n ? ":" + String(n).padStart(2, "0") : "") + " " + a;
+
+  _formatTime(min) {
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    const period = h < 12 ? 'AM' : 'PM';
+    let h12 = h % 12;
+    if (h12 === 0) h12 = 12;
+    return h12 + (m ? ':' + String(m).padStart(2, '0') : '') + ' ' + period;
   }
-  _collectRawEvents(e) {
-    const t = [];
-    for (const n of e.entities) {
-      const e = (this._events && this._events[n]) || [];
-      for (const a of e) {
-        const e = !(!a.start || !a.start.date || a.start.dateTime);
-        t.push({
-          title: a.summary || "(untitled)",
-          isAllDay: e,
-          startRaw: e ? a.start.date : a.start.dateTime,
-          endRaw: e ? a.end.date : a.end.dateTime,
-          entityId: n,
-          description: a.description || "",
-          location: a.location || "",
-          uid: a.uid || null,
-          recurrenceId: a.recurrence_id || null,
-          rrule: a.rrule || null,
+
+  // The events of one column's calendars, in the shape the dialogs use.
+  _collectRawEvents(column) {
+    const out = [];
+    for (const entityId of column.entities) {
+      const events = (this._events && this._events[entityId]) || [];
+      for (const e of events) {
+        const isAllDay = !!(e.start && e.start.date && !e.start.dateTime);
+        out.push({
+          title: e.summary || '(untitled)',
+          isAllDay,
+          startRaw: isAllDay ? e.start.date : e.start.dateTime,
+          endRaw: isAllDay ? e.end.date : e.end.dateTime,
+          entityId,
+          description: e.description || '',
+          location: e.location || '',
+          uid: e.uid || null,
+          recurrenceId: e.recurrence_id || null,
+          rrule: e.rrule || null,
         });
       }
     }
-    return t;
+    return out;
   }
-  _calendarName(e) {
-    const t = this._hass && this._hass.states && this._hass.states[e];
-    return (t && t.attributes && t.attributes.friendly_name) || e;
+
+  _calendarName(entityId) {
+    const st = this._hass && this._hass.states && this._hass.states[entityId];
+    return (st && st.attributes && st.attributes.friendly_name) || entityId;
   }
-  _WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+  // Fixed weekday/month names rather than toLocaleDateString, so the event dialog reads the same in every browser
+  // locale ("Monday 20 July 2026" for an all-day event, "Thursday 23 July 2026 8:00 AM - 8:30 AM" for a timed one).
+  _WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   _MONTH_NAMES = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
   ];
-  _formatLongDate(e) {
-    return `${this._WEEKDAY_NAMES[e.getDay()]} ${e.getDate()} ${this._MONTH_NAMES[e.getMonth()]} ${e.getFullYear()}`;
+
+  _formatLongDate(d) {
+    return `${this._WEEKDAY_NAMES[d.getDay()]} ${d.getDate()} ${this._MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
   }
-  _formatClockTime(e) {
-    let t = e.getHours();
-    const n = t < 12 ? "AM" : "PM";
+
+  _formatClockTime(d) {
+    let h = d.getHours();
+    const period = h < 12 ? 'AM' : 'PM';
+    h = h % 12;
+    if (h === 0) h = 12;
+    return h + ':' + String(d.getMinutes()).padStart(2, '0') + ' ' + period;
+  }
+
+  _formatEventDateTime(record) {
+    if (record.isAllDay) {
+      const s = new Date(record.startRaw + 'T00:00:00');
+      const endExclusive = new Date(record.endRaw + 'T00:00:00');
+      const lastDay = new Date(endExclusive);
+      lastDay.setDate(lastDay.getDate() - 1);
+      if (this._dateKey(s) === this._dateKey(lastDay)) return this._formatLongDate(s);
+      return this._formatLongDate(s) + ' - ' + this._formatLongDate(lastDay);
+    }
+    const s = new Date(record.startRaw);
+    const e = new Date(record.endRaw);
+    if (this._dateKey(s) === this._dateKey(e)) {
+      return this._formatLongDate(s) + ' ' + this._formatClockTime(s) + ' - ' + this._formatClockTime(e);
+    }
     return (
-      (t %= 12), 0 === t && (t = 12), t + ":" + String(e.getMinutes()).padStart(2, "0") + " " + n
+      this._formatLongDate(s) + ' ' + this._formatClockTime(s) +
+      ' - ' +
+      this._formatLongDate(e) + ' ' + this._formatClockTime(e)
     );
   }
-  _formatEventDateTime(e) {
-    if (e.isAllDay) {
-      const t = new Date(e.startRaw + "T00:00:00"),
-        n = new Date(e.endRaw + "T00:00:00"),
-        a = new Date(n);
-      return (
-        a.setDate(a.getDate() - 1),
-        this._dateKey(t) === this._dateKey(a)
-          ? this._formatLongDate(t)
-          : this._formatLongDate(t) + " - " + this._formatLongDate(a)
-      );
-    }
-    const t = new Date(e.startRaw),
-      n = new Date(e.endRaw);
-    return this._dateKey(t) === this._dateKey(n)
-      ? this._formatLongDate(t) + " " + this._formatClockTime(t) + " - " + this._formatClockTime(n)
-      : this._formatLongDate(t) +
-          " " +
-          this._formatClockTime(t) +
-          " - " +
-          this._formatLongDate(n) +
-          " " +
-          this._formatClockTime(n);
-  }
+
   _closeEventDialog() {
-    const e = this.shadowRoot.querySelector("ha-dialog.hearthlike-event-dialog");
-    e && e.remove(), (this._dialogOpen = !1);
+    const existing = this.shadowRoot.querySelector('ha-dialog.hearthlike-event-dialog');
+    if (existing) existing.remove();
+    this._dialogOpen = false;
   }
+
+  // Bit flags from HA's CalendarEntityFeature enum. A calendar entity only supports edit/delete if it advertises the
+  // matching bit in its own `supported_features` attribute - e.g. the built-in Google Calendar integration sets
+  // CREATE_EVENT|DELETE_EVENT (3) but never UPDATE_EVENT, so "Edit" never appears for those calendars, while "Delete" does.
   _CAL_FEATURE_DELETE = 2;
   _CAL_FEATURE_UPDATE = 4;
-  _calendarFeatures(e) {
-    const t = this._hass && this._hass.states && this._hass.states[e];
-    return (t && t.attributes && t.attributes.supported_features) || 0;
+
+  _calendarFeatures(entityId) {
+    const st = this._hass && this._hass.states && this._hass.states[entityId];
+    return (st && st.attributes && st.attributes.supported_features) || 0;
   }
-  _pad(e) {
-    return String(e).padStart(2, "0");
+
+  _pad(n) {
+    return String(n).padStart(2, '0');
   }
-  _toDateInputValue(e) {
-    return e.getFullYear() + "-" + this._pad(e.getMonth() + 1) + "-" + this._pad(e.getDate());
+
+  _toDateInputValue(d) {
+    return d.getFullYear() + '-' + this._pad(d.getMonth() + 1) + '-' + this._pad(d.getDate());
   }
-  _toTimeInputValue(e) {
-    return this._pad(e.getHours()) + ":" + this._pad(e.getMinutes());
+
+  _toTimeInputValue(d) {
+    return this._pad(d.getHours()) + ':' + this._pad(d.getMinutes());
   }
-  _addOneDay(e) {
-    const t = new Date(e + "T00:00:00");
+
+  _addOneDay(ymd) {
+    const d = new Date(ymd + 'T00:00:00');
+    d.setDate(d.getDate() + 1);
+    return d.getFullYear() + '-' + this._pad(d.getMonth() + 1) + '-' + this._pad(d.getDate());
+  }
+
+  // Builds a "YYYY-MM-DDTHH:mm:ss±HH:MM" string in the browser's local timezone - the same shape HA's REST calendar API
+  // returns for timed events (the "dateTime" field), which is what the `calendar/event/update` websocket command's
+  // dtstart/dtend fields expect.
+  _toISOWithOffset(d) {
+    const offMin = -d.getTimezoneOffset();
+    const sign = offMin >= 0 ? '+' : '-';
+    const abs = Math.abs(offMin);
+    const offH = this._pad(Math.floor(abs / 60));
+    const offM = this._pad(abs % 60);
     return (
-      t.setDate(t.getDate() + 1),
-      t.getFullYear() + "-" + this._pad(t.getMonth() + 1) + "-" + this._pad(t.getDate())
+      d.getFullYear() + '-' + this._pad(d.getMonth() + 1) + '-' + this._pad(d.getDate()) +
+      'T' + this._pad(d.getHours()) + ':' + this._pad(d.getMinutes()) + ':' + this._pad(d.getSeconds()) +
+      sign + offH + ':' + offM
     );
   }
-  _toISOWithOffset(e) {
-    const t = -e.getTimezoneOffset(),
-      n = t >= 0 ? "+" : "-",
-      a = Math.abs(t),
-      i = this._pad(Math.floor(a / 60)),
-      o = this._pad(a % 60);
-    return (
-      e.getFullYear() +
-      "-" +
-      this._pad(e.getMonth() + 1) +
-      "-" +
-      this._pad(e.getDate()) +
-      "T" +
-      this._pad(e.getHours()) +
-      ":" +
-      this._pad(e.getMinutes()) +
-      ":" +
-      this._pad(e.getSeconds()) +
-      n +
-      i +
-      ":" +
-      o
-    );
-  }
-  _openEventDialog(e) {
-    if (!e) return;
+
+  _openEventDialog(record) {
+    if (!record) return;
     this._closeEventDialog();
-    const t = document.createElement("ha-dialog");
-    (t.className = "hearthlike-event-dialog"),
-      // Newer ha-dialog takes headerTitle; older releases use heading.
-      (t.headerTitle = e.title),
-      (t.heading = e.title),
-      t.addEventListener("closed", () => {
-        t.remove(), (this._dialogOpen = !1);
-      }),
-      this.shadowRoot.appendChild(t),
-      this._renderEventDialogView(t, e),
-      (t.open = !0),
-      (this._dialogOpen = !0);
+    const dlg = document.createElement('ha-dialog');
+    dlg.className = 'hearthlike-event-dialog';
+    // Newer ha-dialog takes headerTitle; older releases use heading.
+    dlg.headerTitle = record.title;
+    dlg.heading = record.title;
+    dlg.addEventListener('closed', () => {
+      dlg.remove();
+      this._dialogOpen = false;
+    });
+    this.shadowRoot.appendChild(dlg);
+    this._renderEventDialogView(dlg, record);
+    dlg.open = true;
+    this._dialogOpen = true;
   }
-  _renderEventDialogView(e, t) {
-    const n = this._calendarName(t.entityId),
-      a = this._formatEventDateTime(t),
-      i = t.location
-        ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(t.location)
-        : "",
-      o = this._calendarFeatures(t.entityId),
-      r = !!(t.uid && o & this._CAL_FEATURE_DELETE),
-      s = !!(t.uid && o & this._CAL_FEATURE_UPDATE);
-    e.innerHTML = `\n      <div class="hd-content">\n        <div class="hd-row"><ha-icon icon="mdi:calendar-account"></ha-icon><div class="hd-info">${this._esc(n)}</div></div>\n        <div class="hd-row"><ha-icon icon="mdi:calendar-clock"></ha-icon><div class="hd-info">${this._esc(a)}</div></div>\n        ${t.location ? `<div class="hd-row"><ha-icon icon="mdi:map-marker"></ha-icon><div class="hd-info"><a href="${this._esc(i)}" target="_blank" rel="noopener">${this._esc(t.location)}</a></div></div>` : ""}\n        ${t.description ? `<div class="hd-desc">${this._esc(t.description)}</div>` : ""}\n        ${s || r ? `\n        <div class="hd-actions">\n          ${s ? '<button class="hd-btn" id="hd-edit"><ha-icon icon="mdi:pencil"></ha-icon>Edit</button>' : ""}\n          ${r ? '<button class="hd-btn hd-btn-danger" id="hd-delete"><ha-icon icon="mdi:trash-can-outline"></ha-icon>Delete</button>' : ""}\n        </div>` : ""}\n      </div>\n    `;
-    const d = e.querySelector("#hd-edit");
-    d && d.addEventListener("click", () => this._renderEventEditView(e, t));
-    const l = e.querySelector("#hd-delete");
-    l && l.addEventListener("click", () => this._renderDeleteConfirmView(e, t));
+
+  _renderEventDialogView(dlg, record) {
+    const calName = this._calendarName(record.entityId);
+    const dtLabel = this._formatEventDateTime(record);
+    const mapsUrl = record.location
+      ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(record.location)
+      : '';
+    const features = this._calendarFeatures(record.entityId);
+    const canDelete = !!(record.uid && (features & this._CAL_FEATURE_DELETE));
+    const canUpdate = !!(record.uid && (features & this._CAL_FEATURE_UPDATE));
+    dlg.innerHTML = `
+      <div class="hd-content">
+        <div class="hd-row"><ha-icon icon="mdi:calendar-account"></ha-icon><div class="hd-info">${this._esc(calName)}</div></div>
+        <div class="hd-row"><ha-icon icon="mdi:calendar-clock"></ha-icon><div class="hd-info">${this._esc(dtLabel)}</div></div>
+        ${record.location ? `<div class="hd-row"><ha-icon icon="mdi:map-marker"></ha-icon><div class="hd-info"><a href="${this._esc(mapsUrl)}" target="_blank" rel="noopener">${this._esc(record.location)}</a></div></div>` : ''}
+        ${record.description ? `<div class="hd-desc">${this._esc(record.description)}</div>` : ''}
+        ${(canUpdate || canDelete) ? `
+        <div class="hd-actions">
+          ${canUpdate ? '<button class="hd-btn" id="hd-edit"><ha-icon icon="mdi:pencil"></ha-icon>Edit</button>' : ''}
+          ${canDelete ? '<button class="hd-btn hd-btn-danger" id="hd-delete"><ha-icon icon="mdi:trash-can-outline"></ha-icon>Delete</button>' : ''}
+        </div>` : ''}
+      </div>
+    `;
+    const editBtn = dlg.querySelector('#hd-edit');
+    if (editBtn) editBtn.addEventListener('click', () => this._renderEventEditView(dlg, record));
+    const deleteBtn = dlg.querySelector('#hd-delete');
+    if (deleteBtn) deleteBtn.addEventListener('click', () => this._renderDeleteConfirmView(dlg, record));
   }
-  _renderDeleteConfirmView(e, t) {
-    const n = !!t.recurrenceId;
-    (e.innerHTML = `\n      <div class="hd-content">\n        <div class="hd-confirm-label">${n ? "This is a recurring event. What would you like to delete?" : "Delete this event?"}</div>\n        <div class="hd-error" id="hd-error"></div>\n        <div class="af-actions">\n          <button class="af-btn af-btn-text" id="hd-cancel">Cancel</button>\n          ${n ? '\n          <button class="af-btn af-btn-danger" id="hd-del-this">This event</button>\n          <button class="af-btn af-btn-danger" id="hd-del-future">This &amp; following</button>\n          <button class="af-btn af-btn-danger" id="hd-del-all">All events</button>' : '\n          <button class="af-btn af-btn-danger" id="hd-del-this">Delete</button>'}\n        </div>\n      </div>\n    `),
-      e
-        .querySelector("#hd-cancel")
-        .addEventListener("click", () => this._renderEventDialogView(e, t)),
-      e
-        .querySelector("#hd-del-this")
-        .addEventListener("click", () => this._submitDelete(e, t, "THIS"));
-    const a = e.querySelector("#hd-del-future");
-    a && a.addEventListener("click", () => this._submitDelete(e, t, "THISANDFUTURE"));
-    const i = e.querySelector("#hd-del-all");
-    i && i.addEventListener("click", () => this._submitDelete(e, t, "ALL"));
+
+  _renderDeleteConfirmView(dlg, record) {
+    const isRecurring = !!record.recurrenceId;
+    dlg.innerHTML = `
+      <div class="hd-content">
+        <div class="hd-confirm-label">${isRecurring ? 'This is a recurring event. What would you like to delete?' : 'Delete this event?'}</div>
+        <div class="hd-error" id="hd-error"></div>
+        <div class="af-actions">
+          <button class="af-btn af-btn-text" id="hd-cancel">Cancel</button>
+          ${isRecurring ? `
+          <button class="af-btn af-btn-danger" id="hd-del-this">This event</button>
+          <button class="af-btn af-btn-danger" id="hd-del-future">This &amp; following</button>
+          <button class="af-btn af-btn-danger" id="hd-del-all">All events</button>` : `
+          <button class="af-btn af-btn-danger" id="hd-del-this">Delete</button>`}
+        </div>
+      </div>
+    `;
+    dlg.querySelector('#hd-cancel').addEventListener('click', () => this._renderEventDialogView(dlg, record));
+    dlg.querySelector('#hd-del-this').addEventListener('click', () => this._submitDelete(dlg, record, 'THIS'));
+    const futureBtn = dlg.querySelector('#hd-del-future');
+    if (futureBtn) futureBtn.addEventListener('click', () => this._submitDelete(dlg, record, 'THISANDFUTURE'));
+    const allBtn = dlg.querySelector('#hd-del-all');
+    if (allBtn) allBtn.addEventListener('click', () => this._submitDelete(dlg, record, 'ALL'));
   }
-  async _submitDelete(e, t, n) {
-    const a = e.querySelector("#hd-error");
-    a && (a.textContent = "");
-    const i = { type: "calendar/event/delete", entity_id: t.entityId, uid: t.uid };
-    "THIS" === n
-      ? t.recurrenceId && (i.recurrence_id = t.recurrenceId)
-      : "THISANDFUTURE" === n &&
-        (t.recurrenceId && (i.recurrence_id = t.recurrenceId),
-        (i.recurrence_range = "THISANDFUTURE"));
+
+  async _submitDelete(dlg, record, scope) {
+    const errorEl = dlg.querySelector('#hd-error');
+    if (errorEl) errorEl.textContent = '';
+    const params = { type: 'calendar/event/delete', entity_id: record.entityId, uid: record.uid };
+    if (scope === 'THIS') {
+      if (record.recurrenceId) params.recurrence_id = record.recurrenceId;
+    } else if (scope === 'THISANDFUTURE') {
+      if (record.recurrenceId) params.recurrence_id = record.recurrenceId;
+      params.recurrence_range = 'THISANDFUTURE';
+    }
+    // scope === 'ALL' deletes the whole series by uid alone (no recurrence_id).
     try {
-      await this._hass.callWS(i),
-        this._closeEventDialog(),
-        (window.__hearthlikeCalendarUpdatedAt = Date.now()),
-        window.dispatchEvent(new CustomEvent("hearthlike-calendar-updated")),
-        this._forceRefresh();
+      await this._hass.callWS(params);
+      this._closeEventDialog();
+      // The same persistent-marker signal the add-event button uses: every day, week and month card (including ones
+      // on a tab that isn't showing) drops what it has and loads again.
+      window.__hearthlikeCalendarUpdatedAt = Date.now();
+      window.dispatchEvent(new CustomEvent('hearthlike-calendar-updated'));
+      this._forceRefresh();
     } catch (e) {
-      a && (a.textContent = "Failed to delete: " + (e && e.message ? e.message : "unknown error"));
+      if (errorEl) errorEl.textContent = 'Failed to delete: ' + (e && e.message ? e.message : 'unknown error');
     }
   }
-  _renderEventEditView(e, t) {
-    const n = t.isAllDay ? new Date(t.startRaw + "T00:00:00") : new Date(t.startRaw);
-    let a;
-    t.isAllDay
-      ? ((a = new Date(t.endRaw + "T00:00:00")), a.setDate(a.getDate() - 1))
-      : (a = new Date(t.endRaw)),
-      (e.innerHTML = `\n      <div class="af-content">\n        <label class="af-field">\n          <span class="af-label">Title</span>\n          <input class="af-input" id="ef-title" type="text" value="${this._esc(t.title)}" />\n        </label>\n        <label class="af-checkrow">\n          <input type="checkbox" id="ef-allday" ${t.isAllDay ? "checked" : ""} />\n          <span>All day</span>\n        </label>\n        <div class="af-row">\n          <label class="af-field">\n            <span class="af-label">Start date</span>\n            <input class="af-input" id="ef-start-date" type="date" value="${this._toDateInputValue(n)}" />\n          </label>\n          <label class="af-field" id="ef-start-time-wrap">\n            <span class="af-label">Start time</span>\n            <input class="af-input" id="ef-start-time" type="time" value="${this._toTimeInputValue(n)}" />\n          </label>\n        </div>\n        <div class="af-row">\n          <label class="af-field">\n            <span class="af-label">End date</span>\n            <input class="af-input" id="ef-end-date" type="date" value="${this._toDateInputValue(a)}" />\n          </label>\n          <label class="af-field" id="ef-end-time-wrap">\n            <span class="af-label">End time</span>\n            <input class="af-input" id="ef-end-time" type="time" value="${this._toTimeInputValue(a)}" />\n          </label>\n        </div>\n        <label class="af-field">\n          <span class="af-label">Location</span>\n          <input class="af-input" id="ef-location" type="text" value="${this._esc(t.location || "")}" />\n        </label>\n        <label class="af-field">\n          <span class="af-label">Description</span>\n          <textarea class="af-input" id="ef-desc" rows="2">${this._esc(t.description || "")}</textarea>\n        </label>\n        <div class="af-error" id="hd-error"></div>\n        <div class="af-actions">\n          <button class="af-btn af-btn-text" id="ef-cancel">Cancel</button>\n          <button class="af-btn af-btn-filled" id="ef-save">Save</button>\n        </div>\n      </div>\n    `);
-    const i = e.querySelector("#ef-allday"),
-      o = e.querySelector("#ef-start-time-wrap"),
-      r = e.querySelector("#ef-end-time-wrap"),
-      s = () => {
-        const e = i.checked;
-        (o.style.display = e ? "none" : ""), (r.style.display = e ? "none" : "");
-      };
-    i.addEventListener("change", s),
-      s(),
-      e
-        .querySelector("#ef-cancel")
-        .addEventListener("click", () => this._renderEventDialogView(e, t)),
-      e.querySelector("#ef-save").addEventListener("click", () => this._submitEditDialog(e, t));
-  }
-  async _submitEditDialog(e, t) {
-    const n = e.querySelector("#hd-error");
-    n.textContent = "";
-    const a = e.querySelector("#ef-title").value.trim(),
-      i = e.querySelector("#ef-allday").checked,
-      o = e.querySelector("#ef-start-date").value,
-      r = e.querySelector("#ef-end-date").value,
-      s = e.querySelector("#ef-start-time").value,
-      d = e.querySelector("#ef-end-time").value,
-      l = e.querySelector("#ef-location").value,
-      c = e.querySelector("#ef-desc").value;
-    if (!a) return void (n.textContent = "Title is required.");
-    const h = { summary: a };
-    if ((c && (h.description = c), l && (h.location = l), i)) {
-      if (!o) return void (n.textContent = "Start date is required.");
-      const e = r && r > o ? this._addOneDay(r) : this._addOneDay(o);
-      (h.dtstart = o), (h.dtend = e);
+
+  _renderEventEditView(dlg, record) {
+    const s = record.isAllDay ? new Date(record.startRaw + 'T00:00:00') : new Date(record.startRaw);
+    // An all-day event ends the day before its (exclusive) end date.
+    let endForInput;
+    if (record.isAllDay) {
+      endForInput = new Date(record.endRaw + 'T00:00:00');
+      endForInput.setDate(endForInput.getDate() - 1);
     } else {
-      if (!(o && s && r && d))
-        return void (n.textContent = "Start and end date/time are required.");
-      const e = new Date(o + "T" + s + ":00"),
-        t = new Date(r + "T" + d + ":00");
-      if (t <= e) return void (n.textContent = "End must be after start.");
-      (h.dtstart = this._toISOWithOffset(e)), (h.dtend = this._toISOWithOffset(t));
+      endForInput = new Date(record.endRaw);
     }
-    const p = { type: "calendar/event/update", entity_id: t.entityId, uid: t.uid, event: h };
-    t.recurrenceId && (p.recurrence_id = t.recurrenceId);
+    dlg.innerHTML = `
+      <div class="af-content">
+        <label class="af-field">
+          <span class="af-label">Title</span>
+          <input class="af-input" id="ef-title" type="text" value="${this._esc(record.title)}" />
+        </label>
+        <label class="af-checkrow">
+          <input type="checkbox" id="ef-allday" ${record.isAllDay ? 'checked' : ''} />
+          <span>All day</span>
+        </label>
+        <div class="af-row">
+          <label class="af-field">
+            <span class="af-label">Start date</span>
+            <input class="af-input" id="ef-start-date" type="date" value="${this._toDateInputValue(s)}" />
+          </label>
+          <label class="af-field" id="ef-start-time-wrap">
+            <span class="af-label">Start time</span>
+            <input class="af-input" id="ef-start-time" type="time" value="${this._toTimeInputValue(s)}" />
+          </label>
+        </div>
+        <div class="af-row">
+          <label class="af-field">
+            <span class="af-label">End date</span>
+            <input class="af-input" id="ef-end-date" type="date" value="${this._toDateInputValue(endForInput)}" />
+          </label>
+          <label class="af-field" id="ef-end-time-wrap">
+            <span class="af-label">End time</span>
+            <input class="af-input" id="ef-end-time" type="time" value="${this._toTimeInputValue(endForInput)}" />
+          </label>
+        </div>
+        <label class="af-field">
+          <span class="af-label">Location</span>
+          <input class="af-input" id="ef-location" type="text" value="${this._esc(record.location || '')}" />
+        </label>
+        <label class="af-field">
+          <span class="af-label">Description</span>
+          <textarea class="af-input" id="ef-desc" rows="2">${this._esc(record.description || '')}</textarea>
+        </label>
+        <div class="af-error" id="hd-error"></div>
+        <div class="af-actions">
+          <button class="af-btn af-btn-text" id="ef-cancel">Cancel</button>
+          <button class="af-btn af-btn-filled" id="ef-save">Save</button>
+        </div>
+      </div>
+    `;
+    const alldayEl = dlg.querySelector('#ef-allday');
+    const startTimeWrap = dlg.querySelector('#ef-start-time-wrap');
+    const endTimeWrap = dlg.querySelector('#ef-end-time-wrap');
+    const syncAllDay = () => {
+      const isAllDay = alldayEl.checked;
+      startTimeWrap.style.display = isAllDay ? 'none' : '';
+      endTimeWrap.style.display = isAllDay ? 'none' : '';
+    };
+    alldayEl.addEventListener('change', syncAllDay);
+    syncAllDay();
+    dlg.querySelector('#ef-cancel').addEventListener('click', () => this._renderEventDialogView(dlg, record));
+    dlg.querySelector('#ef-save').addEventListener('click', () => this._submitEditDialog(dlg, record));
+  }
+
+  async _submitEditDialog(dlg, record) {
+    const errorEl = dlg.querySelector('#hd-error');
+    errorEl.textContent = '';
+    const title = dlg.querySelector('#ef-title').value.trim();
+    const isAllDay = dlg.querySelector('#ef-allday').checked;
+    const startDate = dlg.querySelector('#ef-start-date').value;
+    const endDate = dlg.querySelector('#ef-end-date').value;
+    const startTime = dlg.querySelector('#ef-start-time').value;
+    const endTime = dlg.querySelector('#ef-end-time').value;
+    const location = dlg.querySelector('#ef-location').value;
+    const description = dlg.querySelector('#ef-desc').value;
+
+    if (!title) {
+      errorEl.textContent = 'Title is required.';
+      return;
+    }
+
+    const eventPayload = { summary: title };
+    if (description) eventPayload.description = description;
+    if (location) eventPayload.location = location;
+
+    if (isAllDay) {
+      if (!startDate) {
+        errorEl.textContent = 'Start date is required.';
+        return;
+      }
+      const effectiveEnd = endDate && endDate > startDate ? this._addOneDay(endDate) : this._addOneDay(startDate);
+      eventPayload.dtstart = startDate;
+      eventPayload.dtend = effectiveEnd;
+    } else {
+      if (!startDate || !startTime || !endDate || !endTime) {
+        errorEl.textContent = 'Start and end date/time are required.';
+        return;
+      }
+      const startDt = new Date(startDate + 'T' + startTime + ':00');
+      const endDt = new Date(endDate + 'T' + endTime + ':00');
+      if (endDt <= startDt) {
+        errorEl.textContent = 'End must be after start.';
+        return;
+      }
+      eventPayload.dtstart = this._toISOWithOffset(startDt);
+      eventPayload.dtend = this._toISOWithOffset(endDt);
+    }
+
+    const params = {
+      type: 'calendar/event/update',
+      entity_id: record.entityId,
+      uid: record.uid,
+      event: eventPayload,
+    };
+    if (record.recurrenceId) params.recurrence_id = record.recurrenceId;
+
     try {
-      await this._hass.callWS(p),
-        this._closeEventDialog(),
-        (window.__hearthlikeCalendarUpdatedAt = Date.now()),
-        window.dispatchEvent(new CustomEvent("hearthlike-calendar-updated")),
-        this._forceRefresh();
+      await this._hass.callWS(params);
+      this._closeEventDialog();
+      window.__hearthlikeCalendarUpdatedAt = Date.now();
+      window.dispatchEvent(new CustomEvent('hearthlike-calendar-updated'));
+      this._forceRefresh();
     } catch (e) {
-      n.textContent = "Failed to save: " + (e && e.message ? e.message : "unknown error");
+      errorEl.textContent = 'Failed to save: ' + (e && e.message ? e.message : 'unknown error');
     }
   }
-  _layoutEvents(e, t, n, a) {
-    const i = 60 * t,
-      o = 60 * n,
-      r = this._selectedDate,
-      s = this._collectRawEvents(e).filter((e) => !e.isAllDay);
-    let d = [];
-    for (const e of s) {
-      const t = new Date(e.startRaw),
-        n = new Date(e.endRaw);
-      let a = Math.round((t - r) / 6e4),
-        s = Math.round((n - r) / 6e4);
-      if (s <= i || a >= o) continue;
-      const l = a,
-        c = s;
-      (a = Math.max(a, i)),
-        (s = Math.min(s, o)),
-        s <= a && (s = a + 15),
-        d.push({
-          title: e.title,
-          startMin: a,
-          endMin: s,
-          trueStartMin: l,
-          trueEndMin: c,
-          entityId: e.entityId,
-          description: e.description,
-          location: e.location,
-          startRaw: e.startRaw,
-          endRaw: e.endRaw,
-          uid: e.uid,
-          recurrenceId: e.recurrenceId,
-          rrule: e.rrule,
-        });
+
+  // Places one column's timed events on the grid: overlapping events share the width side by side.
+  _layoutEvents(column, hourStart, hourEnd, pxPerHour) {
+    const gridStartMin = hourStart * 60;
+    const gridEndMin = hourEnd * 60;
+    const dayStart = this._selectedDate;
+    const raw = this._collectRawEvents(column).filter((e) => !e.isAllDay);
+    const items = [];
+    for (const e of raw) {
+      const s = new Date(e.startRaw);
+      const en = new Date(e.endRaw);
+      let startMin = Math.round((s - dayStart) / 60000);
+      let endMin = Math.round((en - dayStart) / 60000);
+      if (endMin <= gridStartMin || startMin >= gridEndMin) continue;
+      const trueStartMin = startMin;
+      const trueEndMin = endMin;
+      // Clipped to the hours shown; a zero-length event gets 15 minutes.
+      startMin = Math.max(startMin, gridStartMin);
+      endMin = Math.min(endMin, gridEndMin);
+      if (endMin <= startMin) endMin = startMin + 15;
+      items.push({ ...e, startMin, endMin, trueStartMin, trueEndMin });
     }
-    d.sort((e, t) => e.startMin - t.startMin || e.endMin - t.endMin);
-    const l = [];
-    let c = [],
-      h = -1 / 0;
-    for (const e of d)
-      c.length && e.startMin >= h && (l.push(c), (c = []), (h = -1 / 0)),
-        c.push(e),
-        (h = Math.max(h, e.endMin));
-    c.length && l.push(c);
-    const p = [];
-    for (const t of l) {
-      const n = [];
-      for (const e of t) {
-        let t = !1;
-        for (let a = 0; a < n.length; a++)
-          if (n[a] <= e.startMin) {
-            (e._col = a), (n[a] = e.endMin), (t = !0);
+    items.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+
+    // Clusters of events that overlap each other, each laid out in as few sub-columns as it needs.
+    const clusters = [];
+    let cluster = [];
+    let clusterEnd = -Infinity;
+    for (const item of items) {
+      if (cluster.length && item.startMin >= clusterEnd) {
+        clusters.push(cluster);
+        cluster = [];
+        clusterEnd = -Infinity;
+      }
+      cluster.push(item);
+      clusterEnd = Math.max(clusterEnd, item.endMin);
+    }
+    if (cluster.length) clusters.push(cluster);
+
+    const laidOut = [];
+    for (const group of clusters) {
+      const colEnds = [];
+      for (const item of group) {
+        let placed = false;
+        for (let i = 0; i < colEnds.length; i++) {
+          if (colEnds[i] <= item.startMin) {
+            item._col = i;
+            colEnds[i] = item.endMin;
+            placed = true;
             break;
           }
-        t || ((e._col = n.length), n.push(e.endMin));
+        }
+        if (!placed) {
+          item._col = colEnds.length;
+          colEnds.push(item.endMin);
+        }
       }
-      const o = n.length;
-      for (const n of t)
-        p.push({
-          title: n.title,
-          startMin: n.trueStartMin,
-          endMin: n.trueEndMin,
-          top: ((n.startMin - i) / 60) * a,
+      const colCount = colEnds.length;
+      for (const item of group) {
+        laidOut.push({
+          title: item.title,
+          startMin: item.trueStartMin,
+          endMin: item.trueEndMin,
+          top: ((item.startMin - gridStartMin) / 60) * pxPerHour,
           // Short events get a readable minimum, which shrinks with the hours on a compact grid.
-          height: Math.max(((n.endMin - n.startMin) / 60) * a, a >= 72 ? 72 : Math.max(a / 2, 16)),
-          leftPct: (n._col / o) * 100,
-          widthPct: (1 / o) * 100,
-          color: this._colorFor(n.entityId, e.color),
-          entityId: n.entityId,
-          description: n.description,
-          location: n.location,
-          startRaw: n.startRaw,
-          endRaw: n.endRaw,
-          uid: n.uid,
-          recurrenceId: n.recurrenceId,
-          rrule: n.rrule,
+          height: Math.max(((item.endMin - item.startMin) / 60) * pxPerHour, pxPerHour >= 72 ? 72 : Math.max(pxPerHour / 2, 16)),
+          leftPct: (item._col / colCount) * 100,
+          widthPct: (1 / colCount) * 100,
+          color: this._colorFor(item.entityId, column.color),
+          entityId: item.entityId,
+          description: item.description,
+          location: item.location,
+          startRaw: item.startRaw,
+          endRaw: item.endRaw,
+          uid: item.uid,
+          recurrenceId: item.recurrenceId,
+          rrule: item.rrule,
         });
+      }
     }
-    return p;
+    return laidOut;
   }
-  _colSpanBox(e, t, n, a) {
-    const i = `${`(100% - ${(e - 1) * t}px)`} / ${e}`;
+
+  // Left and width (CSS calc strings) of a box spanning `span` of `count` columns that are `gap` px apart.
+  _colSpanBox(count, gap, index, span) {
+    const colWidth = `(100% - ${(count - 1) * gap}px) / ${count}`;
     return {
-      left: `calc(${n} * (${i}) + ${n * t}px)`,
-      width: `calc((${i}) * ${a} + ${(a - 1) * t}px)`,
+      left: `calc(${index} * (${colWidth}) + ${index * gap}px)`,
+      width: `calc((${colWidth}) * ${span} + ${(span - 1) * gap}px)`,
     };
   }
+
+  // The all-day events on the selected day, each once however many columns share its calendar, with the columns it
+  // spans and a lane (row) in the all-day area.
   _mergedAllDayEvents() {
-    const e = this._getColumns(),
-      t = this._localYMD(this._selectedDate),
-      a = new Map();
-    e.forEach((e, i) => {
-      for (const o of e.entities) {
-        const r = (this._events && this._events[o]) || [];
-        for (const s of r) {
-          if (!!(!s.start || !s.start.date || s.start.dateTime)) continue;
-          const r = s.start.date,
-            d = s.end.date;
-          if (!(r <= t && t < d)) continue;
-          const l = s.summary || "(untitled)",
-            c = o + "|" + l + "|" + r;
-          if (a.has(c)) {
-            const e = a.get(c);
-            (e.minIdx = Math.min(e.minIdx, i)), (e.maxIdx = Math.max(e.maxIdx, i));
-          } else
-            a.set(c, {
-              title: l,
-              color: this._colorFor(o, e.color),
-              minIdx: i,
-              maxIdx: i,
-              entityId: o,
-              description: s.description || "",
-              location: s.location || "",
-              startRaw: r,
-              endRaw: d,
-              uid: s.uid || null,
-              recurrenceId: s.recurrence_id || null,
-              rrule: s.rrule || null,
+    const columns = this._getColumns();
+    const ymd = this._localYMD(this._selectedDate);
+    const merged = new Map();
+    columns.forEach((col, colIdx) => {
+      for (const entityId of col.entities) {
+        const events = (this._events && this._events[entityId]) || [];
+        for (const e of events) {
+          const isAllDay = !!(e.start && e.start.date && !e.start.dateTime);
+          if (!isAllDay) continue;
+          const startYMD = e.start.date;
+          const endYMD = e.end.date;
+          if (!(startYMD <= ymd && ymd < endYMD)) continue;
+          const title = e.summary || '(untitled)';
+          const key = entityId + '|' + title + '|' + startYMD;
+          if (merged.has(key)) {
+            const item = merged.get(key);
+            item.minIdx = Math.min(item.minIdx, colIdx);
+            item.maxIdx = Math.max(item.maxIdx, colIdx);
+          } else {
+            merged.set(key, {
+              title,
+              color: this._colorFor(entityId, col.color),
+              minIdx: colIdx,
+              maxIdx: colIdx,
+              entityId,
+              description: e.description || '',
+              location: e.location || '',
+              startRaw: startYMD,
+              endRaw: endYMD,
+              uid: e.uid || null,
+              recurrenceId: e.recurrence_id || null,
+              rrule: e.rrule || null,
             });
+          }
         }
       }
     });
-    const i = Array.from(a.values());
-    i.sort((e, t) => e.minIdx - t.minIdx || e.maxIdx - t.maxIdx);
-    const o = [];
-    for (const e of i) {
-      let t = !1;
-      for (let n = 0; n < o.length; n++)
-        if (o[n] < e.minIdx) {
-          (e._lane = n), (o[n] = e.maxIdx), (t = !0);
+    const items = Array.from(merged.values());
+    items.sort((a, b) => a.minIdx - b.minIdx || a.maxIdx - b.maxIdx);
+    const laneEnds = [];
+    for (const item of items) {
+      let placed = false;
+      for (let i = 0; i < laneEnds.length; i++) {
+        if (laneEnds[i] < item.minIdx) {
+          item.lane = i;
+          laneEnds[i] = item.maxIdx;
+          placed = true;
           break;
         }
-      t || ((e._lane = o.length), o.push(e.maxIdx));
+      }
+      if (!placed) {
+        item.lane = laneEnds.length;
+        laneEnds.push(item.maxIdx);
+      }
     }
+    return { items, laneCount: laneEnds.length };
+  }
+
+  // What the event dialog needs to know about an event on screen.
+  _dialogRecord(item, isAllDay) {
     return {
-      items: i.map((e) => ({
-        title: e.title,
-        color: e.color,
-        lane: e._lane,
-        minIdx: e.minIdx,
-        maxIdx: e.maxIdx,
-        entityId: e.entityId,
-        description: e.description,
-        location: e.location,
-        startRaw: e.startRaw,
-        endRaw: e.endRaw,
-        uid: e.uid,
-        recurrenceId: e.recurrenceId,
-        rrule: e.rrule,
-      })),
-      laneCount: o.length,
+      title: item.title,
+      isAllDay,
+      entityId: item.entityId,
+      description: item.description,
+      location: item.location,
+      startRaw: item.startRaw,
+      endRaw: item.endRaw,
+      uid: item.uid,
+      recurrenceId: item.recurrenceId,
+      rrule: item.rrule,
     };
   }
+
   _render() {
     if (!this._config || !this.shadowRoot) return;
     this._stale = !!this._inactive;
     if (this._stale) return;
     if (this._dialogOpen) return;
-    const t = this._config,
-      n = this._getColumns(),
-      a = t.hour_start,
-      i = t.hour_end,
-      o = this._pxPerHour || t.px_per_hour || 64,
-      r = (i - a) * o,
-      s = this._selectedDate.toLocaleDateString(void 0, {
-        weekday: "long",
-        month: "long",
-        day: "numeric",
-      }),
-      d = this._startOfDay(new Date()),
-      l = this._selectedDate.getTime() < d.getTime(),
-      c = new Date(),
-      h = 60 * c.getHours() + c.getMinutes(),
-      p = [];
-    for (let e = a; e <= i; e++) p.push(e);
-    const u = n
-        .map(
-          (e) =>
-            `\n      <div class="col-header">${e.photo ? `<img class="col-avatar" src="${this._esc(e.photo)}" alt="">` : `<span class="dot" style="background:${this._esc(e.color)}"></span>`}<span class="col-name">${this._esc(e.name)}</span></div>`,
-        )
-        .join(""),
-      f = this._mergedAllDayEvents(),
-      _ = f.laneCount ? 57 * f.laneCount + 5 * (f.laneCount - 1) : 0;
+    const cfg = this._config;
+    const columns = this._getColumns();
+    const hourStart = cfg.hour_start;
+    const hourEnd = cfg.hour_end;
+    const pxPerHour = this._pxPerHour || cfg.px_per_hour || 64;
+    const gridHeight = (hourEnd - hourStart) * pxPerHour;
+    const dateLabel = this._selectedDate.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+    const isPastDay = this._selectedDate.getTime() < this._startOfDay(new Date()).getTime();
+    const now = new Date();
+    const nowMin = 60 * now.getHours() + now.getMinutes();
+    const hours = [];
+    for (let h = hourStart; h <= hourEnd; h++) hours.push(h);
+
+    const headers = columns
+      .map((col) => `
+      <div class="col-header">${col.photo ? `<img class="col-avatar" src="${this._esc(col.photo)}" alt="">` : `<span class="dot" style="background:${this._esc(col.color)}"></span>`}<span class="col-name">${this._esc(col.name)}</span></div>`)
+      .join('');
+
+    // Everything that opens the event dialog gets an index into this list.
     this._dialogRecords = [];
-    const m = f.items
-        .map((e) => {
-          const { left: t, width: a } = this._colSpanBox(
-              n.length,
-              15,
-              e.minIdx,
-              e.maxIdx - e.minIdx + 1,
-            ),
-            i = this._dialogRecords.length;
-          return (
-            this._dialogRecords.push({
-              title: e.title,
-              isAllDay: !0,
-              entityId: e.entityId,
-              description: e.description,
-              location: e.location,
-              startRaw: e.startRaw,
-              endRaw: e.endRaw,
-              uid: e.uid,
-              recurrenceId: e.recurrenceId,
-              rrule: e.rrule,
-            }),
-            `\n      <div class="allday-box" data-idx="${i}" style="top:${62 * e.lane}px;left:${t};width:${a};height:57px;background:${e.color}">\n        ${this._iconHtml(this._iconFor(e.entityId))}${this._esc(e.title)}\n      </div>`
-          );
-        })
-        .join(""),
-      x = f.items.length
-        ? `<div class="allday-row">\n          <div class="spacer allday-label">All-Day</div>\n          <div class="allday-flex" style="height:${_}px">${m}</div>\n        </div>`
-        : "",
-      v = p
-        // A grid sized to fit leaves no room under the last line, so it gets no label.
-        .filter((e) => !t.visible_hours || e < i)
-        .map(
-          (e) =>
-            `<div class="hour-label" style="top:${(e - a) * o}px">${this._formatHour(e)}</div>`,
-        )
-        .join(""),
-      g = p.map((e) => `<div class="hline" style="top:${(e - a) * o}px"></div>`).join(""),
-      y = n
-        .map(
-          (e) =>
-            `<div class="col-body">${this._layoutEvents(e, a, i, o)
-              .map((e) => {
-                const t = this._pinnedToday && e.endMin <= h,
-                  n = e.widthPct < 100 ? 1 : 0,
-                  a = this._dialogRecords.length;
-                return (
-                  this._dialogRecords.push({
-                    title: e.title,
-                    isAllDay: !1,
-                    entityId: e.entityId,
-                    description: e.description,
-                    location: e.location,
-                    startRaw: e.startRaw,
-                    endRaw: e.endRaw,
-                    uid: e.uid,
-                    recurrenceId: e.recurrenceId,
-                    rrule: e.rrule,
-                  }),
-                  `\n          <div class="event${t ? " past" : ""}${e.height < 44 ? " small" : ""}" data-idx="${a}" style="top:${e.top}px;height:${e.height}px;left:calc(${e.leftPct}% + ${n}px);width:calc(${e.widthPct}% - ${2 * n}px);background:${e.color}">\n            <div class="event-title">${this._iconHtml(this._iconFor(e.entityId))}${this._esc(e.title)}</div>\n            <div class="event-time">${this._formatTime(e.startMin)} – ${this._formatTime(e.endMin)}</div>\n          </div>`
-                );
-              })
-              .join("")}</div>`,
-        )
-        .join("");
-    let b = "";
-    if (this._pinnedToday && h >= 60 * a && h <= 60 * i) {
-      b = `<div class="now-line" style="top:${((h - 60 * a) / 60) * o}px"><span class="now-dot"></span></div>`;
+    const allDay = this._mergedAllDayEvents();
+    const allDayHeight = allDay.laneCount ? 57 * allDay.laneCount + 5 * (allDay.laneCount - 1) : 0;
+    const allDayBoxes = allDay.items
+      .map((item) => {
+        const { left, width } = this._colSpanBox(columns.length, 15, item.minIdx, item.maxIdx - item.minIdx + 1);
+        const idx = this._dialogRecords.length;
+        this._dialogRecords.push(this._dialogRecord(item, true));
+        return `
+      <div class="allday-box" data-idx="${idx}" style="top:${62 * item.lane}px;left:${left};width:${width};height:57px;background:${item.color}">
+        ${this._iconHtml(this._iconFor(item.entityId))}${this._esc(item.title)}
+      </div>`;
+      })
+      .join('');
+    const allDayRow = allDay.items.length
+      ? `<div class="allday-row">
+          <div class="spacer allday-label">All-Day</div>
+          <div class="allday-flex" style="height:${allDayHeight}px">${allDayBoxes}</div>
+        </div>`
+      : '';
+
+    const hourLabels = hours
+      // A grid sized to fit leaves no room under the last line, so it gets no label.
+      .filter((h) => !cfg.visible_hours || h < hourEnd)
+      .map((h) => `<div class="hour-label" style="top:${(h - hourStart) * pxPerHour}px">${this._formatHour(h)}</div>`)
+      .join('');
+    const hourLines = hours.map((h) => `<div class="hline" style="top:${(h - hourStart) * pxPerHour}px"></div>`).join('');
+
+    const columnBodies = columns
+      .map((col) => {
+        const events = this._layoutEvents(col, hourStart, hourEnd, pxPerHour)
+          .map((e) => {
+            // Events that already ended today are dimmed.
+            const isPast = this._pinnedToday && e.endMin <= nowMin;
+            const gap = e.widthPct < 100 ? 1 : 0;
+            const idx = this._dialogRecords.length;
+            this._dialogRecords.push(this._dialogRecord(e, false));
+            return `
+          <div class="event${isPast ? ' past' : ''}${e.height < 44 ? ' small' : ''}" data-idx="${idx}" style="top:${e.top}px;height:${e.height}px;left:calc(${e.leftPct}% + ${gap}px);width:calc(${e.widthPct}% - ${2 * gap}px);background:${e.color}">
+            <div class="event-title">${this._iconHtml(this._iconFor(e.entityId))}${this._esc(e.title)}</div>
+            <div class="event-time">${this._formatTime(e.startMin)} – ${this._formatTime(e.endMin)}</div>
+          </div>`;
+          })
+          .join('');
+        return `<div class="col-body">${events}</div>`;
+      })
+      .join('');
+
+    let nowLine = '';
+    if (this._pinnedToday && nowMin >= 60 * hourStart && nowMin <= 60 * hourEnd) {
+      nowLine = `<div class="now-line" style="top:${((nowMin - 60 * hourStart) / 60) * pxPerHour}px"><span class="now-dot"></span></div>`;
     }
-    (this.shadowRoot.innerHTML = `\n      <style>\n        :host { display:block; height:100%; }\n        ha-card { height:100%; min-height:var(--hearthlike-view-min-height, 400px); box-sizing:border-box; padding:12px 16px 12px; overflow:hidden; display:flex; flex-direction:column; background:transparent; box-shadow:none; }\n        .topbar { flex:none; display:flex; align-items:center; justify-content:center; gap:14px; margin-bottom:6px; }\n        .nav { background:none; border:none; color:var(--secondary-text-color); font-size:clamp(16px, 1.8vmin, 26px); line-height:1; cursor:pointer; padding:4px 8px; }\n        .nav:hover { color:var(--primary-text-color); }\n        .date-block { display:flex; align-items:center; gap:10px; }\n        .date-label { font-size:clamp(16px, 1.8vmin, 26px); font-weight:500; color:var(--primary-text-color); }\n        .today-btn { font-size:clamp(9px, 1vmin, 13px); padding:2px 10px; border-radius:12px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }\n        .headers-row { flex:none; display:flex; margin-bottom:4px; align-items:center; }\n        .headers-row .spacer { width:52px; flex:none; }\n        .headers-flex { flex:1; display:flex; gap:15px; }\n        .col-header { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:6px; padding:2px 8px; }\n        .allday-row { flex:none; display:flex; margin-bottom:6px; }\n        .allday-row .spacer { width:52px; flex:none; }\n        .allday-label { display:flex; align-items:center; justify-content:center; text-align:center; line-height:1.1; font-size:clamp(11px, 1.3vmin, 16px); font-weight:800; color:var(--secondary-text-color); }\n        .allday-flex { flex:1; position:relative; }\n        .allday-box { position:absolute; border-radius:3px; box-sizing:border-box; font-size:var(--hearthlike-event-title-size, 14px); font-weight:800; line-height:1.25; padding:10px 10px 10px 15px; white-space:normal; overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; text-overflow:ellipsis; color:#fff; }\n        .dot { width:8px; height:8px; border-radius:50%; flex:none; }\n        .col-avatar { width:clamp(22px, 3.2vmin, 38px); height:clamp(22px, 3.2vmin, 38px); border-radius:50%; object-fit:cover; flex:none; }\n        .col-name { font-size:clamp(11px, 1.3vmin, 16px); font-weight:500; color:var(--primary-text-color); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n        .grid-scroll { flex:1 1 0; min-height:0; overflow-y:auto; overflow-x:hidden; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }\n        .grid-wrap { display:flex; position:relative; }\n        .hour-col { position:relative; width:52px; flex:none; }\n        .hour-label { position:absolute; right:8px; white-space:nowrap; transform:translateY(4px); font-size:clamp(11px, 1.3vmin, 16px); font-weight:800; color:var(--secondary-text-color); }\n        .cols-wrap { position:relative; flex:1; display:flex; gap:15px; border-top:1px solid var(--divider-color, rgba(127,127,127,0.3)); }\n        .hour-lines { position:absolute; left:0; right:0; top:0; bottom:0; pointer-events:none; z-index:0; }\n        .hline { position:absolute; left:0; right:0; border-top:1px solid var(--divider-color, rgba(127,127,127,0.3)); }\n        .col-body { position:relative; flex:1; min-width:0; z-index:1; }\n        .event { position:absolute; border-radius:3px; padding:5px 8px 5px 10px; box-sizing:border-box; overflow:hidden; }\n        .evicon { display:inline-block; width:1.15em; height:1.15em; margin-right:0.35em; vertical-align:-0.2em; --mdc-icon-size:1.15em; object-fit:contain; } span.evicon { width:auto; height:auto; line-height:1; vertical-align:baseline; } ha-icon.evicon { display:inline-flex; align-items:center; justify-content:center; line-height:0; } .evpic { border-radius:50%; object-fit:cover; } .event-title { font-size:var(--hearthlike-event-title-size, 14px); font-weight:800; line-height:1.25; color:#fff; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; white-space:normal; overflow:hidden; text-overflow:ellipsis; }\n        .event-time { font-size:var(--hearthlike-event-time-size, 11.9px); font-weight:500; color:rgba(255,255,255,0.85); margin-bottom:2px; }\n        .now-line { position:absolute; left:0; right:0; height:0; border-top:2px solid #e24b4a; z-index:5; }\n        .now-dot { position:absolute; left:-4px; top:-4px; width:8px; height:8px; border-radius:50%; background:#e24b4a; }\n        .day-content { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }\n        .day-content.past-day { opacity:0.3; }\n        .event.small { padding-top:1px; padding-bottom:1px; }\n        .event.small .event-title { -webkit-line-clamp:1; font-size:min(12px, var(--hearthlike-event-title-size, 14px)); }\n        .event.small .event-time { display:none; }\n        .event.past { filter:brightness(0.5); }\n        :host([light]) .event.past { filter:saturate(0.45); opacity:0.7; }\n        :host([light]) .day-content.past-day { filter:saturate(0.45); opacity:0.65; }\n        .event, .allday-box { cursor:pointer; }\n        .hd-content { padding:20px 24px 24px; color:var(--primary-text-color); font-size:14px; }\n        .hd-row { display:flex; align-items:center; gap:8px; margin:0 0 8px; }\n        .hd-row ha-icon { color:var(--primary-text-color); flex:none; width:20px; height:22px; --mdc-icon-size:20px; display:flex; align-items:center; justify-content:center; }\n        .hd-info { font-size:14px; }\n        .hd-info a { color:var(--primary-text-color); text-decoration:none; }\n        .hd-desc { font-size:14px; color:var(--primary-text-color); white-space:normal; border-top:1px solid var(--divider-color); padding-top:16px; margin-top:16px; }\n        .hd-actions { display:flex; gap:8px; margin-top:16px; padding-top:16px; border-top:1px solid var(--divider-color); }\n        .hd-btn { display:flex; align-items:center; gap:6px; font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border-radius:6px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }\n        .hd-btn ha-icon { width:18px; height:18px; --mdc-icon-size:18px; display:flex; align-items:center; justify-content:center; }\n        .hd-btn-danger { color:#e24b4a; border-color:#e24b4a; }\n        .hd-error { color:#e24b4a; font-size:13px; min-height:16px; margin-top:8px; }\n        .hd-confirm-label { font-size:15px; color:var(--primary-text-color); margin-bottom:4px; }\n        .af-content { display:flex; flex-direction:column; gap:14px; padding:20px 24px 4px; min-width:280px; color:var(--primary-text-color); }\n        .af-row { display:flex; gap:12px; }\n        .af-row .af-field { flex:1; }\n        .af-field { display:flex; flex-direction:column; gap:4px; font-size:13px; }\n        .af-label { color:var(--secondary-text-color); }\n        .af-input { font:inherit; font-size:15px; padding:6px 8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color, #1c1c1c); color:var(--primary-text-color); }\n        .af-checkrow { display:flex; align-items:center; gap:8px; font-size:14px; }\n        .af-error { color:#e24b4a; font-size:13px; min-height:16px; }\n        .af-actions { display:flex; justify-content:flex-end; gap:8px; padding:8px 0 4px; flex-wrap:wrap; }\n        .af-btn { font:inherit; font-size:14px; font-weight:600; padding:8px 16px; border-radius:6px; border:none; cursor:pointer; }\n        .af-btn-text { background:none; color:var(--primary-color, #378ADD); }\n        .af-btn-filled { background:var(--primary-color, #378ADD); color:#fff; }\n        .af-btn-danger { background:#e24b4a; color:#fff; }\n      </style>\n      <ha-card>\n        <div class="topbar">\n          <button class="nav" id="prev">&#8249;</button>\n          <div class="date-block">\n            <div class="date-label">${s}</div>\n            ${this._pinnedToday ? "" : '<button class="today-btn" id="today">Today</button>'}\n          </div>\n          <button class="nav" id="next">&#8250;</button>\n        </div>\n        <div class="day-content${l ? " past-day" : ""}">\n          <div class="headers-row">\n            <div class="spacer"></div>\n            <div class="headers-flex">${u}</div>\n          </div>\n          ${x}\n          <div class="grid-scroll">\n            <div class="grid-wrap">\n              <div class="hour-col" style="height:${r}px">${v}</div>\n              <div class="cols-wrap" style="height:${r}px">\n                <div class="hour-lines">${g}</div>\n                ${y}\n                ${b}\n              </div>\n            </div>\n          </div>\n        </div>\n      </ha-card>\n    `),
-      this.shadowRoot.getElementById("prev").addEventListener("click", () => this._shiftDay(-1)),
-      this.shadowRoot.getElementById("next").addEventListener("click", () => this._shiftDay(1));
-    const w = this.shadowRoot.getElementById("today");
-    w && w.addEventListener("click", () => this._goToday()),
-      this.shadowRoot.querySelectorAll(".event[data-idx], .allday-box[data-idx]").forEach((e) => {
-        e.addEventListener("click", () => {
-          const t = parseInt(e.getAttribute("data-idx"), 10);
-          this._openEventDialog(this._dialogRecords[t]);
-        });
+
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display:block; height:100%; }
+        ha-card { height:100%; min-height:var(--hearthlike-view-min-height, 400px); box-sizing:border-box; padding:12px 16px 12px; overflow:hidden; display:flex; flex-direction:column; background:transparent; box-shadow:none; }
+        .topbar { flex:none; display:flex; align-items:center; justify-content:center; gap:14px; margin-bottom:6px; }
+        .nav { background:none; border:none; color:var(--secondary-text-color); font-size:clamp(16px, 1.8vmin, 26px); line-height:1; cursor:pointer; padding:4px 8px; }
+        .nav:hover { color:var(--primary-text-color); }
+        .date-block { display:flex; align-items:center; gap:10px; }
+        .date-label { font-size:clamp(16px, 1.8vmin, 26px); font-weight:500; color:var(--primary-text-color); }
+        .today-btn { font-size:clamp(9px, 1vmin, 13px); padding:2px 10px; border-radius:12px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }
+        .headers-row { flex:none; display:flex; margin-bottom:4px; align-items:center; }
+        .headers-row .spacer { width:52px; flex:none; }
+        .headers-flex { flex:1; display:flex; gap:15px; }
+        .col-header { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:6px; padding:2px 8px; }
+        .allday-row { flex:none; display:flex; margin-bottom:6px; }
+        .allday-row .spacer { width:52px; flex:none; }
+        .allday-label { display:flex; align-items:center; justify-content:center; text-align:center; line-height:1.1; font-size:clamp(11px, 1.3vmin, 16px); font-weight:800; color:var(--secondary-text-color); }
+        .allday-flex { flex:1; position:relative; }
+        .allday-box { position:absolute; border-radius:3px; box-sizing:border-box; font-size:var(--hearthlike-event-title-size, 14px); font-weight:800; line-height:1.25; padding:10px 10px 10px 15px; white-space:normal; overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; text-overflow:ellipsis; color:#fff; }
+        .dot { width:8px; height:8px; border-radius:50%; flex:none; }
+        .col-avatar { width:clamp(22px, 3.2vmin, 38px); height:clamp(22px, 3.2vmin, 38px); border-radius:50%; object-fit:cover; flex:none; }
+        .col-name { font-size:clamp(11px, 1.3vmin, 16px); font-weight:500; color:var(--primary-text-color); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .grid-scroll { flex:1 1 0; min-height:0; overflow-y:auto; overflow-x:hidden; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }
+        .grid-wrap { display:flex; position:relative; }
+        .hour-col { position:relative; width:52px; flex:none; }
+        .hour-label { position:absolute; right:8px; white-space:nowrap; transform:translateY(4px); font-size:clamp(11px, 1.3vmin, 16px); font-weight:800; color:var(--secondary-text-color); }
+        .cols-wrap { position:relative; flex:1; display:flex; gap:15px; border-top:1px solid var(--divider-color, rgba(127,127,127,0.3)); }
+        .hour-lines { position:absolute; left:0; right:0; top:0; bottom:0; pointer-events:none; z-index:0; }
+        .hline { position:absolute; left:0; right:0; border-top:1px solid var(--divider-color, rgba(127,127,127,0.3)); }
+        .col-body { position:relative; flex:1; min-width:0; z-index:1; }
+        .event { position:absolute; border-radius:3px; padding:5px 8px 5px 10px; box-sizing:border-box; overflow:hidden; }
+        .evicon { display:inline-block; width:1.15em; height:1.15em; margin-right:0.35em; vertical-align:-0.2em; --mdc-icon-size:1.15em; object-fit:contain; } span.evicon { width:auto; height:auto; line-height:1; vertical-align:baseline; } ha-icon.evicon { display:inline-flex; align-items:center; justify-content:center; line-height:0; } .evpic { border-radius:50%; object-fit:cover; } .event-title { font-size:var(--hearthlike-event-title-size, 14px); font-weight:800; line-height:1.25; color:#fff; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; white-space:normal; overflow:hidden; text-overflow:ellipsis; }
+        .event-time { font-size:var(--hearthlike-event-time-size, 11.9px); font-weight:500; color:rgba(255,255,255,0.85); margin-bottom:2px; }
+        .now-line { position:absolute; left:0; right:0; height:0; border-top:2px solid #e24b4a; z-index:5; }
+        .now-dot { position:absolute; left:-4px; top:-4px; width:8px; height:8px; border-radius:50%; background:#e24b4a; }
+        .day-content { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+        .day-content.past-day { opacity:0.3; }
+        .event.small { padding-top:1px; padding-bottom:1px; }
+        .event.small .event-title { -webkit-line-clamp:1; font-size:min(12px, var(--hearthlike-event-title-size, 14px)); }
+        .event.small .event-time { display:none; }
+        .event.past { filter:brightness(0.5); }
+        :host([light]) .event.past { filter:saturate(0.45); opacity:0.7; }
+        :host([light]) .day-content.past-day { filter:saturate(0.45); opacity:0.65; }
+        .event, .allday-box { cursor:pointer; }
+        .hd-content { padding:20px 24px 24px; color:var(--primary-text-color); font-size:14px; }
+        .hd-row { display:flex; align-items:center; gap:8px; margin:0 0 8px; }
+        .hd-row ha-icon { color:var(--primary-text-color); flex:none; width:20px; height:22px; --mdc-icon-size:20px; display:flex; align-items:center; justify-content:center; }
+        .hd-info { font-size:14px; }
+        .hd-info a { color:var(--primary-text-color); text-decoration:none; }
+        .hd-desc { font-size:14px; color:var(--primary-text-color); white-space:normal; border-top:1px solid var(--divider-color); padding-top:16px; margin-top:16px; }
+        .hd-actions { display:flex; gap:8px; margin-top:16px; padding-top:16px; border-top:1px solid var(--divider-color); }
+        .hd-btn { display:flex; align-items:center; gap:6px; font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border-radius:6px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }
+        .hd-btn ha-icon { width:18px; height:18px; --mdc-icon-size:18px; display:flex; align-items:center; justify-content:center; }
+        .hd-btn-danger { color:#e24b4a; border-color:#e24b4a; }
+        .hd-error { color:#e24b4a; font-size:13px; min-height:16px; margin-top:8px; }
+        .hd-confirm-label { font-size:15px; color:var(--primary-text-color); margin-bottom:4px; }
+        .af-content { display:flex; flex-direction:column; gap:14px; padding:20px 24px 4px; min-width:280px; color:var(--primary-text-color); }
+        .af-row { display:flex; gap:12px; }
+        .af-row .af-field { flex:1; }
+        .af-field { display:flex; flex-direction:column; gap:4px; font-size:13px; }
+        .af-label { color:var(--secondary-text-color); }
+        .af-input { font:inherit; font-size:15px; padding:6px 8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color, #1c1c1c); color:var(--primary-text-color); }
+        .af-checkrow { display:flex; align-items:center; gap:8px; font-size:14px; }
+        .af-error { color:#e24b4a; font-size:13px; min-height:16px; }
+        .af-actions { display:flex; justify-content:flex-end; gap:8px; padding:8px 0 4px; flex-wrap:wrap; }
+        .af-btn { font:inherit; font-size:14px; font-weight:600; padding:8px 16px; border-radius:6px; border:none; cursor:pointer; }
+        .af-btn-text { background:none; color:var(--primary-color, #378ADD); }
+        .af-btn-filled { background:var(--primary-color, #378ADD); color:#fff; }
+        .af-btn-danger { background:#e24b4a; color:#fff; }
+      </style>
+      <ha-card>
+        <div class="topbar">
+          <button class="nav" id="prev">&#8249;</button>
+          <div class="date-block">
+            <div class="date-label">${dateLabel}</div>
+            ${this._pinnedToday ? '' : '<button class="today-btn" id="today">Today</button>'}
+          </div>
+          <button class="nav" id="next">&#8250;</button>
+        </div>
+        <div class="day-content${isPastDay ? ' past-day' : ''}">
+          <div class="headers-row">
+            <div class="spacer"></div>
+            <div class="headers-flex">${headers}</div>
+          </div>
+          ${allDayRow}
+          <div class="grid-scroll">
+            <div class="grid-wrap">
+              <div class="hour-col" style="height:${gridHeight}px">${hourLabels}</div>
+              <div class="cols-wrap" style="height:${gridHeight}px">
+                <div class="hour-lines">${hourLines}</div>
+                ${columnBodies}
+                ${nowLine}
+              </div>
+            </div>
+          </div>
+        </div>
+      </ha-card>
+    `;
+    this.shadowRoot.getElementById('prev').addEventListener('click', () => this._shiftDay(-1));
+    this.shadowRoot.getElementById('next').addEventListener('click', () => this._shiftDay(1));
+    const todayBtn = this.shadowRoot.getElementById('today');
+    if (todayBtn) todayBtn.addEventListener('click', () => this._goToday());
+    this.shadowRoot.querySelectorAll('.event[data-idx], .allday-box[data-idx]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this._openEventDialog(this._dialogRecords[parseInt(el.getAttribute('data-idx'), 10)]);
       });
-    const D = this.shadowRoot.querySelector(".grid-scroll");
-    if (D) {
-      const e = () => {
+    });
+
+    const scroller = this.shadowRoot.querySelector('.grid-scroll');
+    if (scroller) {
+      // Sizes the hours to the card, then scrolls: to the current time until the viewer scrolls, after that
+      // to where they left it.
+      const fit = () => {
         // Capped at the viewport: in a container without a fixed height the grid's own height would
         // otherwise feed back into px-per-hour and grow without bound.
-        const e = Math.min(D.clientHeight, window.innerHeight);
-        if (e <= 0) return;
-        const t = this._computeDynamicPxPerHour(e);
-        if (Math.abs(t - o) > (this._config.visible_hours ? 0.25 : 1)) return (this._pxPerHour = t), void this._render();
-        const n = !this._userScrolled || null == this._lastScrollTop,
-          i = ((h - 60 * a) / 60) * o,
-          s = Math.max(0, r - e),
-          d = Math.max(0, Math.min(Math.round(Math.max(0, Math.min(i - e / 2, s)) / o) * o, s)),
-          l = n ? d : Math.max(0, Math.min(this._lastScrollTop, s));
-        (D.scrollTop = l), (this._lastScrollTop = l);
+        const height = Math.min(scroller.clientHeight, window.innerHeight);
+        if (height <= 0) return;
+        const wanted = this._computeDynamicPxPerHour(height);
+        if (Math.abs(wanted - pxPerHour) > (this._config.visible_hours ? 0.25 : 1)) {
+          this._pxPerHour = wanted;
+          this._render();
+          return;
+        }
+        const followNow = !this._userScrolled || this._lastScrollTop == null;
+        const nowY = ((nowMin - 60 * hourStart) / 60) * pxPerHour;
+        const maxScroll = Math.max(0, gridHeight - height);
+        // The current time in the middle, rounded to a whole hour so the lines stay put.
+        const centered = Math.max(0, Math.min(Math.round(Math.max(0, Math.min(nowY - height / 2, maxScroll)) / pxPerHour) * pxPerHour, maxScroll));
+        const top = followNow ? centered : Math.max(0, Math.min(this._lastScrollTop, maxScroll));
+        scroller.scrollTop = top;
+        this._lastScrollTop = top;
       };
-      requestAnimationFrame(e),
-        this._resizeObserver && this._resizeObserver.disconnect(),
-        (this._resizeObserver = new ResizeObserver(() => e())),
-        this._resizeObserver.observe(D),
-        // Recorded as it happens: a view that was just hidden can't be asked where it was.
-        D.addEventListener(
-          "scroll",
-          () => {
-            D.clientHeight > 0 && (this._lastScrollTop = D.scrollTop);
-          },
-          { passive: !0 },
-        ),
-        ["wheel", "touchstart", "pointerdown"].forEach((e) =>
-          D.addEventListener(
-            e,
-            () => {
-              this._userScrolled = !0;
-            },
-            { passive: !0 },
-          ),
-        );
+      requestAnimationFrame(fit);
+      if (this._resizeObserver) this._resizeObserver.disconnect();
+      this._resizeObserver = new ResizeObserver(() => fit());
+      this._resizeObserver.observe(scroller);
+      // Recorded as it happens: a view that was just hidden can't be asked where it was.
+      scroller.addEventListener('scroll', () => {
+        if (scroller.clientHeight > 0) this._lastScrollTop = scroller.scrollTop;
+      }, { passive: true });
+      ['wheel', 'touchstart', 'pointerdown'].forEach((type) => {
+        scroller.addEventListener(type, () => {
+          this._userScrolled = true;
+        }, { passive: true });
+      });
     }
   }
 }
-if (!customElements.get("hearthlike-day-card"))
-  customElements.define("hearthlike-day-card", HearthlikeDayCard);
+if (!customElements.get('hearthlike-day-card')) customElements.define('hearthlike-day-card', HearthlikeDayCard);
 window.customCards = window.customCards || [];
-if (!window.customCards.some((c) => c.type === "hearthlike-day-card"))
+if (!window.customCards.some((c) => c.type === 'hearthlike-day-card'))
   window.customCards.push({
-    type: "hearthlike-day-card",
-    name: "HearthLike Day Card",
-    description: "Per-person hourly day view inspired by Hearth Display",
+    type: 'hearthlike-day-card',
+    name: 'HearthLike Day Card',
+    description: 'Per-person hourly day view inspired by Hearth Display',
   });
+
 class HearthlikeDayCardEditor extends HTMLElement {
   setConfig(config) {
     this._config = config || {};
