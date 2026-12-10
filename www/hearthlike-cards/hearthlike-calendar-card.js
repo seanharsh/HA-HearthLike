@@ -266,6 +266,8 @@ class HearthlikeCalendarCard extends HTMLElement {
     const people = Array.isArray(this._config.people) ? this._config.people : [];
     const loose = [];
     const byKey = new Map();
+    // Listed people always have a Day column, so they are in the filter too (even with no calendars).
+    people.forEach((p) => { if (p && p.entity) byKey.set(p.entity, []); });
     this._calendars().forEach((cal) => {
       const keys = this._columnKeys(cal);
       if (!keys.length) loose.push(cal);

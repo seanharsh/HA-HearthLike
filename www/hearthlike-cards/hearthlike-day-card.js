@@ -195,6 +195,14 @@ class HearthlikeDayCard extends HTMLElement {
         add(cal.entity, { name: cal.name || this._calendarName(cal.entity), color: cal.color }, cal.entity);
       }
     }
+    // Every person listed in "people" gets a column, even with no calendar of their own, so the columns
+    // always match the people shown elsewhere (the dashboard's badges).
+    listedPeople.forEach((p) => {
+      if (!p || !p.entity || byKey.has(p.entity)) return;
+      const col = { key: p.entity, person: p.entity, name: this._personName(p.entity), photo: this._personPhoto(p.entity), color: p.color, entities: [], noCalendars: true };
+      byKey.set(p.entity, col);
+      columns.push(col);
+    });
     const rank = (col) => {
       if (!col.person) return 1e6;
       const i = listedPeople.findIndex((p) => p && p.entity === col.person);
@@ -213,7 +221,7 @@ class HearthlikeDayCard extends HTMLElement {
     return columns
       .filter((col) => !this._hiddenColumns.has(col.key))
       .map((col) => ({ ...col, entities: col.entities.filter((entity) => !this._hidden.has(entity)) }))
-      .filter((col) => col.entities.length);
+      .filter((col) => col.entities.length || col.noCalendars);
   }
 
   _startOfDay(d) {

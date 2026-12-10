@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Day view: every person in `people` gets a column, even with no calendar of their own, so the columns match the dashboard's people badges.
 - Calendar views show changes made through Home Assistant as they happen, and ask local, Google and remote calendars only every 5 minutes otherwise. Other calendars (CalDAV, for one) are still checked every 30 seconds.
 - `cache_events` (off by default): show the last loaded events right after a reload.
 - Day view: `visible_hours` sets how many hours fit on screen (24 shows the whole day without scrolling), also in the editor.

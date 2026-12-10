@@ -57,13 +57,14 @@ calendars:
     person: [person.alex, person.sam]   # a list puts it in each person's column
   - entity: calendar.pets
     group: Pets             # optional: a column and filter group that is not a person
-people:                     # optional: the order of the Day columns
+people:                     # optional: the Day columns' order (each person always gets a column)
   - entity: person.alex
 week_start: monday          # sunday (default) | monday | saturday
 ```
 
 - **Day columns:** one per person (all of that person's calendars together), one per `group` name, and one per
-  calendar that has neither. People come first, in the `people` order, then groups. A calendar can list several
+  calendar that has neither. People come first, in the `people` order, then groups. Everyone listed in `people` always has
+  a column, even with no calendar of their own, so the columns match the dashboard's people badges. A calendar can list several
   people and then shows in each of their columns. A `shared` calendar has no column of its own and shows in every column.
 - **Filter:** the button at the right of the tab bar lists the calendars, grouped by person or group, with a tick box for
   each. Unticking a person or group hides that Day column; unticking a calendar hides it everywhere. In the week and
