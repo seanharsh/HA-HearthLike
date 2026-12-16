@@ -146,14 +146,15 @@ class HearthlikeDashboardCard extends HTMLElement {
         .weather ha-icon { --mdc-icon-size: 1em; display: flex; }
         .clock { margin-left: auto; font-weight: 900; font-variant-numeric: tabular-nums; }
         .people { display: flex; justify-content: space-evenly; align-items: flex-start; flex: none;
-                  gap: var(--hearthlike-people-gap, min(8px, 1.5cqw));
-                  padding: var(--hearthlike-people-padding, clamp(5px, min(3.45cqmin, 2.5cqh), 30px) min(80px, 5.6cqw) clamp(5px, min(4.7cqmin, 3cqh), 41px)); }
+                  gap: var(--hearthlike-people-gap, 15px);
+                  /* Side padding and gap match the Day view's columns (16px card padding, 52px time gutter, 15px gap), so each badge sits over its column. */
+                  padding: var(--hearthlike-people-padding, clamp(5px, min(3.45cqmin, 2.5cqh), 30px) 16px clamp(5px, min(4.7cqmin, 3cqh), 41px) 68px); }
         .person.tappable { cursor: pointer; }
         .person.hidden-events .avatar, .person.hidden-events .pname { opacity: 0.35; }
         .person { display: flex; flex-direction: column; align-items: center; gap: clamp(2px, min(1.25cqmin, 1.2cqh), 11px); min-width: 0; flex: 1 1 0; }
         .avatar { position: relative; flex: none; box-sizing: border-box; border-radius: 50%;
-                  width: var(--hearthlike-avatar-size, clamp(26px, min(14cqmin, 11cqh, 76cqw / var(--hl-people, 4)), 122px));
-                  height: var(--hearthlike-avatar-size, clamp(26px, min(14cqmin, 11cqh, 76cqw / var(--hl-people, 4)), 122px));
+                  width: var(--hearthlike-avatar-size, clamp(26px, min(14cqmin, 11cqh, (100cqw - 84px) / var(--hl-people, 4) - 15px), 122px));
+                  height: var(--hearthlike-avatar-size, clamp(26px, min(14cqmin, 11cqh, (100cqw - 84px) / var(--hl-people, 4) - 15px), 122px));
                   border: var(--hearthlike-ring-width, 5px) solid var(--ring, var(--primary-color));
                   background: var(--secondary-background-color); display: flex; align-items: center; justify-content: center;
                   font-size: var(--hearthlike-avatar-font-size, clamp(12px, min(5.5cqmin, 4.3cqh, 30cqw / var(--hl-people, 4)), 48px)); font-weight: 600; line-height: 1; }
