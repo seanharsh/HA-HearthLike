@@ -49,8 +49,8 @@ class HearthlikeWeekCard extends HTMLElement {
   setConfig(config) {
     config = config || {};
     this._config = {
-      // "list" (default): scrolling day columns, one box per event. "grid": one week as an hourly grid.
-      layout: config.layout === 'grid' ? 'grid' : 'list',
+      // "grid" (default): one week as an hourly grid. "list": scrolling day columns, one box per event.
+      layout: config.layout === 'list' ? 'list' : 'grid',
       // list layout: how many weeks, starting with the current one, can be scrolled through.
       weeks: Math.min(26, Math.max(1, Math.round(Number(config.weeks)) || 13)),
       hour_start: config.hour_start ?? 0,
@@ -1136,7 +1136,7 @@ class HearthlikeWeekCard extends HTMLElement {
         const isPastDay = d.getTime() < today.getTime();
         return `
       <div class="col-header${isToday ? ' today' : ''}${isPastDay ? ' past-day' : ''}">
-        <span class="day-name">${dayNamesShort[i]}</span>
+        <span class="day-name">${dayNamesShort[d.getDay()]}</span>
         <span class="day-num${isToday ? ' today-num' : ''}">${d.getDate()}</span>
       </div>`;
       })
@@ -1422,9 +1422,9 @@ class HearthlikeWeekCardEditor extends HTMLElement {
   _render() {
     if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
     if (!this._calendars) this._build();
-    const grid = this._config.layout === 'grid';
-    this.shadowRoot.getElementById('hde-layout').value = grid ? 'grid' : 'list';
-    this.shadowRoot.getElementById('hde-weeks-field').hidden = grid;
+    const list = this._config.layout === 'list';
+    this.shadowRoot.getElementById('hde-layout').value = list ? 'list' : 'grid';
+    this.shadowRoot.getElementById('hde-weeks-field').hidden = !list;
     // Never overwrite a number that is being typed.
     const weeks = this.shadowRoot.getElementById('hde-weeks');
     if (this.shadowRoot.activeElement !== weeks) weeks.value = Number(this._config.weeks) || '';
@@ -1443,8 +1443,8 @@ class HearthlikeWeekCardEditor extends HTMLElement {
       <div class="hde-wrap">
         <label class="hde-field">Layout
           <select id="hde-layout">
-            <option value="list">Day list, several weeks (default)</option>
-            <option value="grid">Hourly grid, one week</option>
+            <option value="grid">Hourly grid, one week (default)</option>
+            <option value="list">Day list, several weeks</option>
           </select>
         </label>
         <label class="hde-field" id="hde-weeks-field">Weeks to show (1-26)
@@ -1470,7 +1470,7 @@ class HearthlikeWeekCardEditor extends HTMLElement {
       this._config = config;
       this._emitChange();
     });
-    this.shadowRoot.getElementById('hde-layout').addEventListener('change', (ev) => this._setOption('layout', ev.target.value === 'grid' ? 'grid' : ''));
+    this.shadowRoot.getElementById('hde-layout').addEventListener('change', (ev) => this._setOption('layout', ev.target.value === 'list' ? 'list' : ''));
     this.shadowRoot.getElementById('hde-weeks').addEventListener('change', (ev) => this._setOption('weeks', Number(ev.target.value) || ''));
     this.shadowRoot.getElementById('hde-weekstart').addEventListener('change', (ev) => this._setOption('week_start', ev.target.value));
     this._applyEmbedded();

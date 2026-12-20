@@ -31,10 +31,8 @@ views:
               color: "#b82d3d"
               person: person.alex
           week:
-            layout: list       # list (default) | grid (hourly)
+            layout: grid       # grid (default, hourly) | list (day columns over several weeks)
             weeks: 13          # list only: how many weeks can be scrolled through
-          month:
-            layout: dots       # dots (default) | events (event boxes in each day)
         buttons:
           - entity: light.family_room
           - entity: light.kitchen
@@ -77,9 +75,7 @@ views:
           hour_start: 0
           hour_end: 24
         week:
-          layout: list
-        month:
-          layout: dots
+          layout: grid
 
   # The same views as separate cards. They take the same `calendars` list.
   - title: Day
@@ -102,7 +98,7 @@ views:
     panel: true
     cards:
       - type: custom:hearthlike-week-card
-        layout: grid           # hourly grid; omit for the day list
+        layout: grid           # hourly grid (the default); list = day columns over several weeks
         hour_start: 0
         hour_end: 24
         px_per_hour: 64

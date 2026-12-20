@@ -29,8 +29,8 @@ The day, week and month cards on their own:
 | Card | What it does |
 |---|---|
 | Day (`hearthlike-day-card`) | One day, one column per person (or per calendar) |
-| Week (`hearthlike-week-card`) | Day list over several weeks, or an hourly week grid with all-day row and now-line |
-| Month (`hearthlike-month-card`) | Month grid with colored dots and the selected day's events, or event boxes in each day |
+| Week (`hearthlike-week-card`) | An hourly week grid with all-day row and now-line, or a day list over several weeks |
+| Month (`hearthlike-month-card`) | Month grid with colored dots, and the selected day's events below it |
 | Add event button (`hearthlike-fab-card`) | Floating "+" that creates a calendar event |
 | Calendar (`hearthlike-calendar-card`) | Day / Week / Month in a single card with the add button built in |
 | Dashboard (`hearthlike-dashboard-card`) | All-in-one wall display for a panel view: weather + clock, people badges, the calendar, and quick toggle buttons |
@@ -175,18 +175,17 @@ On `hearthlike-day-card` itself, `visible_hours` goes at the top level.
 
 ## Week and month layouts
 
-Both views default to a wall-display layout; the older ones are still available (also in each view's editor).
+The week view shows one week by the hour by default. The month view shows a dot per calendar color on each day;
+tap a day to list its events below.
 
 ```yaml
 week:
-  layout: list      # list (default): day columns for several weeks, scrolling | grid: one week by the hour
+  layout: grid      # grid (default): one week by the hour | list: day columns for several weeks, scrolling
   weeks: 13         # list only: weeks shown, starting with the current one (1-26)
-month:
-  layout: dots      # dots (default): a dot per calendar color, tap a day to list its events | events: boxes in each day
 ```
 
-The same keys work on `hearthlike-week-card` and `hearthlike-month-card`. The week list shows fewer columns on
-narrow screens. `hour_start`, `hour_end` and `px_per_hour` apply to the `grid` layout only. The `dots` layout
+The same keys work on `hearthlike-week-card` (also in its editor). The week list shows fewer columns on
+narrow screens. `hour_start`, `hour_end` and `px_per_hour` apply to the `grid` layout only. The month view
 fits as many weeks as the screen has room for; set `--hearthlike-month-row-height` (for example `197px`) for
 taller rows, and `--hearthlike-month-title-size`, `--hearthlike-month-day-name-size`,
 `--hearthlike-month-number-size`, `--hearthlike-month-dot-size` or `--hearthlike-month-list-size` to resize its parts.

@@ -59,10 +59,8 @@
 //   px_per_hour: 64
 //   visible_hours: 24            # hours that fit on screen at once (24 = whole day); omit to size by screen height
 // week:
-//   layout: list                  # list | grid
+//   layout: grid                  # grid (default) | list
 //   weeks: 13
-// month:
-//   layout: dots                  # dots | events
 // default_view: day               # which tab shows first: day | week | month (default day)
 // idle_timeout: 120               # seconds without touching the card before it returns to
 //                                 # default_view and today's date; omit or 0 to never reset
