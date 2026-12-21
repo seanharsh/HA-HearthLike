@@ -33,6 +33,8 @@ views:
           week:
             layout: grid       # grid (default, hourly) | list (day columns over several weeks)
             weeks: 13          # list only: how many weeks can be scrolled through
+          month:
+            layout: events     # events (default, boxes in each day) | dots (dots, tap a day for its events)
         buttons:
           - entity: light.family_room
           - entity: light.kitchen

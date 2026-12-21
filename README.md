@@ -30,7 +30,7 @@ The day, week and month cards on their own:
 |---|---|
 | Day (`hearthlike-day-card`) | One day, one column per person (or per calendar) |
 | Week (`hearthlike-week-card`) | An hourly week grid with all-day row and now-line, or a day list over several weeks |
-| Month (`hearthlike-month-card`) | Month grid with colored dots, and the selected day's events below it |
+| Month (`hearthlike-month-card`) | Month grid with event boxes in each day, or colored dots with the selected day's events below |
 | Add event button (`hearthlike-fab-card`) | Floating "+" that creates a calendar event |
 | Calendar (`hearthlike-calendar-card`) | Day / Week / Month in a single card with the add button built in |
 | Dashboard (`hearthlike-dashboard-card`) | All-in-one wall display for a panel view: weather + clock, people badges, the calendar, and quick toggle buttons |
@@ -175,17 +175,19 @@ On `hearthlike-day-card` itself, `visible_hours` goes at the top level.
 
 ## Week and month layouts
 
-The week view shows one week by the hour by default. The month view shows a dot per calendar color on each day;
-tap a day to list its events below.
+The week view shows one week by the hour by default. The month view shows event boxes in each day by default, each
+week as tall as its busiest day.
 
 ```yaml
 week:
   layout: grid      # grid (default): one week by the hour | list: day columns for several weeks, scrolling
   weeks: 13         # list only: weeks shown, starting with the current one (1-26)
+month:
+  layout: events    # events (default): boxes in each day | dots: a dot per calendar color, tap a day to list its events
 ```
 
-The same keys work on `hearthlike-week-card` (also in its editor). The week list shows fewer columns on
-narrow screens. `hour_start`, `hour_end` and `px_per_hour` apply to the `grid` layout only. The month view
+The same keys work on `hearthlike-week-card` and `hearthlike-month-card` (also in their editors). The week list shows fewer columns on
+narrow screens. `hour_start`, `hour_end` and `px_per_hour` apply to the `grid` layout only. The `dots` layout
 fits as many weeks as the screen has room for; set `--hearthlike-month-row-height` (for example `197px`) for
 taller rows, and `--hearthlike-month-title-size`, `--hearthlike-month-day-name-size`,
 `--hearthlike-month-number-size`, `--hearthlike-month-dot-size` or `--hearthlike-month-list-size` to resize its parts.

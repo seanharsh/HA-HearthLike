@@ -47,6 +47,9 @@ class HearthlikeMonthCard extends HTMLElement {
   setConfig(config) {
     config = config || {};
     this._config = {
+      // "events" (default): event boxes inside each day, each week as tall as its busiest day.
+      // "dots": a dot per calendar on each day and the selected day's events listed below.
+      layout: config.layout === 'dots' ? 'dots' : 'events',
       // An empty/omitted "calendars" is the auto-discovery signal (see
       // _getCalendars) rather than an error - lets the card work with zero
       // configuration and still let power users lock in an explicit list.
@@ -71,7 +74,7 @@ class HearthlikeMonthCard extends HTMLElement {
     // grid themselves, rather than a one-shot "scroll once" that can lose a
     // timing race against layout.
     this._userScrolledMonth = false;
-    // The tapped day (YYYY-MM-DD); null means today.
+    // dots layout: the tapped day (YYYY-MM-DD); null means today.
     this._selectedDay = null;
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
@@ -759,7 +762,7 @@ class HearthlikeMonthCard extends HTMLElement {
       errorEl.textContent = 'Failed to save: ' + (e && e.message ? e.message : 'unknown error');
     }
   }
-  // ---- month grid with one dot per calendar, plus the selected day's events ----
+  // ---- dots layout: month grid with one dot per calendar, plus the selected day's events ----
 
   _renderDots() {
     const monthStart = this._selectedMonthStart;
@@ -873,7 +876,7 @@ class HearthlikeMonthCard extends HTMLElement {
       .join('');
   }
 
-  // Size the rows so a whole number of weeks fills the grid, never showing a sliver of a row.
+  // dots layout: size the rows so a whole number of weeks fills the grid, never showing a sliver of a row.
   _fitMonthRows(scrollEl) {
     const grid = scrollEl.querySelector('.grid');
     const probe = this.shadowRoot.querySelector('.row-probe');
@@ -947,7 +950,112 @@ class HearthlikeMonthCard extends HTMLElement {
     // re-render entirely rather than let a background tick or fetch nuke the
     // dialog out from under the viewer mid-read.
     if (this._dialogOpen) return;
-    this._renderDots();
+    if (this._config.layout === 'dots') {
+      this._renderDots();
+      return;
+    }
+    const monthStart = this._selectedMonthStart;
+    const monthLabel = this._MONTH_NAMES[monthStart.getMonth()] + ' ' + monthStart.getFullYear();
+    const days = this._buildMonthDays(monthStart);
+    const numWeeks = days.length / 7;
+    const today = this._startOfDay(new Date());
+    const todayKey = this._dateKey(today);
+    const dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const first = this._config.week_start;
+    dayNamesShort.push(...dayNamesShort.splice(0, first));
+    const headerHtml = dayNamesShort.map((n) => `<div class="dow">${n}</div>`).join('');
+    this._dialogRecords = [];
+    const cellsHtml = days
+      .map((d) => {
+        const isToday = this._dateKey(d) === todayKey;
+        const isPastDay = d.getTime() < today.getTime();
+        const inMonth = d.getMonth() === monthStart.getMonth();
+        const events = this._rawEventsForDay(d);
+        const itemsHtml = events
+          .map((e) => {
+            const ridx = this._dialogRecords.length;
+            this._dialogRecords.push({
+              title: e.title,
+              isAllDay: e.isAllDay,
+              entityId: e.entityId,
+              description: e.description,
+              location: e.location,
+              startRaw: e.startRaw,
+              endRaw: e.endRaw,
+              uid: e.uid,
+              recurrenceId: e.recurrenceId,
+              rrule: e.rrule,
+            });
+            const meta = e.isAllDay ? 'Entire day' : this._formatTime(e.startMin) + ' – ' + this._formatTime(e.endMin);
+            const isPastEvent = !e.isAllDay && isToday && e.endMin <= today.getHours() * 60 + today.getMinutes();
+            return `
+          <div class="mevent${isPastEvent ? ' past' : ''}" data-idx="${ridx}" style="background:${e.color}">
+            <div class="mevent-meta">${this._esc(meta)}</div>
+            <div class="mevent-title">${this._iconHtml(this._iconFor(e.entityId))}${this._esc(e.title)}</div>
+          </div>`;
+          })
+          .join('');
+        return `
+      <div class="day-cell${isToday ? ' today' : ''}${isPastDay ? ' past-day' : ''}${inMonth ? '' : ' other-month'}">
+        <div class="day-num${isToday ? ' today-num' : ''}">${d.getDate()}${d.getDate() === 1 ? ' ' + this._MONTH_NAMES[d.getMonth()].slice(0, 3) : ''}</div>
+        <div class="day-events">${itemsHtml}</div>
+      </div>`;
+      })
+      .join('');
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display:block; height:100%; }
+        ha-card { height:100%; min-height:var(--hearthlike-view-min-height, 400px); box-sizing:border-box; padding:12px 16px 12px; overflow:hidden; display:flex; flex-direction:column; background:transparent; box-shadow:none; }
+        .topbar { flex:none; display:flex; align-items:center; justify-content:center; gap:14px; margin-bottom:6px; }
+        .nav { background:none; border:none; color:var(--secondary-text-color); font-size:clamp(16px, 1.8vmin, 26px); line-height:1; cursor:pointer; padding:4px 8px; }
+        .nav:hover { color:var(--primary-text-color); }
+        .date-block { display:flex; align-items:center; gap:10px; }
+        .date-label { font-size:clamp(16px, 1.8vmin, 26px); font-weight:500; color:var(--primary-text-color); }
+        .today-btn { font-size:clamp(9px, 1vmin, 13px); padding:2px 10px; border-radius:12px; border:1px solid var(--divider-color); background:none; color:var(--primary-color, #378ADD); cursor:pointer; }
+        .dow-row { flex:none; display:grid; grid-template-columns:repeat(7, 1fr); gap:4px; margin-bottom:4px; }
+        .dow { text-align:center; font-size:clamp(11px, 1.4vmin, 16px); font-weight:600; letter-spacing:0.03em; text-transform:uppercase; color:var(--secondary-text-color); padding:2px 0; }
+        .grid-scroll { flex:1 1 0; min-height:0; overflow-y:auto; scrollbar-width:thin; }
+        .grid { display:grid; grid-template-columns:repeat(7, 1fr); grid-template-rows:repeat(${numWeeks}, minmax(52px, auto)); align-content:start; gap:4px; min-height:100%; }
+        .day-cell { position:relative; min-width:0; min-height:0; border-radius:6px; padding:3px 4px; display:flex; flex-direction:column; gap:clamp(4px, 0.55vmin, 7px); overflow:hidden; }
+        .day-cell.today { background:color-mix(in srgb, var(--primary-text-color) 5%, transparent); }
+        .day-cell.other-month { opacity:0.35; }
+        .day-cell.past-day:not(.other-month) { filter:brightness(0.6); }
+        .day-num { flex:none; font-size:clamp(11px, 1.3vmin, 16px); font-weight:400; color:var(--primary-text-color); }
+        .day-num.today-num { color:var(--primary-color, #378ADD); }
+        .day-events { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; gap:clamp(4px, 0.42vmin, 6px); scrollbar-width:thin; }
+        .mevent { flex:none; border-radius:3px; padding:5px 8px 5px 10px; box-sizing:border-box; cursor:pointer; overflow:hidden; }
+        .mevent-meta { font-size:var(--hearthlike-event-time-size, 11.9px); font-weight:500; color:rgba(255,255,255,0.85); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:2px; }
+        .mevent-title { font-size:var(--hearthlike-event-title-size, 14px); font-weight:800; color:#fff; line-height:1.2; white-space:normal; overflow-wrap:break-word; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; text-overflow:ellipsis; }
+        .mevent.past { filter:brightness(0.55); }
+        :host([light]) .mevent.past { filter:saturate(0.45); opacity:0.7; }
+        :host([light]) .day-cell.past-day:not(.other-month) { filter:saturate(0.45); opacity:0.7; }
+        :host([light]) .day-cell.other-month { opacity:0.55; }
+        ${HEARTHLIKE_MONTH_SHARED_CSS}
+      </style>
+      <ha-card>
+        <div class="topbar">
+          <button class="nav" id="prev">&#8249;</button>
+          <div class="date-block">
+            <div class="date-label">${monthLabel}</div>
+            ${this._pinnedThisMonth ? '' : '<button class="today-btn" id="thismonth">This Month</button>'}
+          </div>
+          <button class="nav" id="next">&#8250;</button>
+        </div>
+        <div class="dow-row">${headerHtml}</div>
+        <div class="grid-scroll"><div class="grid">${cellsHtml}</div></div>
+      </ha-card>
+    `;
+    this.shadowRoot.getElementById('prev').addEventListener('click', () => this._shiftMonth(-1));
+    this.shadowRoot.getElementById('next').addEventListener('click', () => this._shiftMonth(1));
+    const thisMonthBtn = this.shadowRoot.getElementById('thismonth');
+    if (thisMonthBtn) thisMonthBtn.addEventListener('click', () => this._goThisMonth());
+    this.shadowRoot.querySelectorAll('.mevent[data-idx]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const idx = parseInt(el.getAttribute('data-idx'), 10);
+        this._openEventDialog(this._dialogRecords[idx]);
+      });
+    });
+    this._autoScrollMonth();
   }
 }
 if (!customElements.get('hearthlike-month-card')) customElements.define('hearthlike-month-card', HearthlikeMonthCard);
@@ -1004,6 +1112,7 @@ class HearthlikeMonthCardEditor extends HTMLElement {
   _render() {
     if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
     if (!this._calendars) this._build();
+    this.shadowRoot.getElementById('hde-layout').value = this._config.layout === 'dots' ? 'dots' : 'events';
     this.shadowRoot.getElementById('hde-weekstart').value = this._config.week_start || '';
     this._calendars.value = this._config.calendars || [];
   }
@@ -1017,6 +1126,12 @@ class HearthlikeMonthCardEditor extends HTMLElement {
         .hde-field[hidden], .hde-cals[hidden] { display:none; }
       </style>
       <div class="hde-wrap">
+        <label class="hde-field">Layout
+          <select id="hde-layout">
+            <option value="events">Event boxes in each day (default)</option>
+            <option value="dots">Dots, with the selected day's events below</option>
+          </select>
+        </label>
         <label class="hde-field hde-weekstart">Week starts on
           <select id="hde-weekstart">
             <option value="">Sunday (default)</option>
@@ -1037,6 +1152,7 @@ class HearthlikeMonthCardEditor extends HTMLElement {
       this._config = config;
       this._emitChange();
     });
+    this.shadowRoot.getElementById('hde-layout').addEventListener('change', (ev) => this._setOption('layout', ev.target.value === 'dots' ? 'dots' : ''));
     this.shadowRoot.getElementById('hde-weekstart').addEventListener('change', (ev) => this._setOption('week_start', ev.target.value));
     this._applyEmbedded();
   }

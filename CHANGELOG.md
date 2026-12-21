@@ -27,6 +27,6 @@
 - `hearthlike-calendar-card`: Day / Weekly / Monthly tabs with a built-in add-event button and a visual editor.
 - `hearthlike-day-card`: per-person hourly day view with all-day row and now-line.
 - `hearthlike-week-card`: a weekly hourly grid with overlapping-event layout (`layout: grid`, the default), or a day list over several weeks (`layout: list`, `weeks`).
-- `hearthlike-month-card`: month grid with colored dots and the selected day's events.
+- `hearthlike-month-card`: month grid with event boxes in each day, each week as tall as its busiest day (`layout: events`, the default), or colored dots with the selected day's events below (`layout: dots`).
 - `hearthlike-fab-card`: floating add-event button.
 - Edit and delete events (including recurring ones) from the day, week and month views.
