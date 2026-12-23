@@ -70,6 +70,10 @@ week_start: monday          # sunday (default) | monday | saturday
   calendar that has neither. People come first, in the `people` order, then groups. Everyone listed in `people` always has
   a column, even with no calendar of their own, so the columns match the dashboard's people badges. A calendar can list several
   people and then shows in each of their columns. A `shared` calendar has no column of its own and shows in every column.
+- **Under the dashboard card's badges:** the badges are the column headers, so the calendar leaves out the name and photo
+  over each person's column (`person_headers: false`), and a hidden person keeps an empty column (`keep_hidden_people: true`).
+  Group and no-person columns keep a small header. Both can be set under the dashboard's `calendar:`; on a standalone
+  calendar card the defaults are headers shown and hidden columns removed.
 - **Filter:** the button at the right of the tab bar lists the calendars, grouped by person or group, with a tick box for
   each. Unticking a person or group hides that Day column; unticking a calendar hides it everywhere. In the week and
   month views a calendar with people or a group is hidden once all of its people and groups are. Nothing is reloaded. The choice is kept in the browser; Reset shows

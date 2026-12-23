@@ -51,6 +51,8 @@
 // people:                         # optional: order (and name) of the Day columns
 //   - entity: person.sam
 // week_start: sunday              # sunday (default) | monday | saturday
+// person_headers: true            # false: no name and photo over each person's Day column (the dashboard's badges do it)
+// keep_hidden_people: false       # true: a person hidden with the filter keeps an empty Day column
 // cache_events: false             # true: keep the last loaded events in this browser and show them right after a
 //                                 # reload (stores event details on every device that opens the dashboard)
 // day:                            # options for one view only
@@ -700,7 +702,8 @@ class HearthlikeCalendarCard extends HTMLElement {
       // Every view gets the one list of calendars (and the week start) from here.
       const shared = { calendars: this._config.calendars, cache_events: this._config.cache_events };
       const weekStart = { week_start: this._config.week_start };
-      this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day, ...shared, people: this._config.people });
+      const columns = { person_headers: this._config.person_headers, keep_hidden_people: this._config.keep_hidden_people };
+      this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day, ...shared, ...columns, people: this._config.people });
       this._weekCard.setConfig({ type: 'custom:hearthlike-week-card', ...week, ...shared, ...weekStart });
       this._monthCard.setConfig({ type: 'custom:hearthlike-month-card', ...month, ...shared, ...weekStart });
     }

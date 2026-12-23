@@ -55,6 +55,8 @@
 // people:                         # optional: order (and name) of the Day columns
 //   - entity: person.sam
 // week_start: sunday              # sunday (default) | monday | saturday
+// person_headers: true            # false: no name and photo over each person's Day column (the dashboard's badges do it)
+// keep_hidden_people: false       # true: a person hidden with the filter keeps an empty Day column
 // cache_events: false             # true: keep the last loaded events in this browser and show them right after a
 //                                 # reload (stores event details on every device that opens the dashboard)
 // day:                            # options for one view only
@@ -704,7 +706,8 @@ class HearthlikeCalendarCard extends HTMLElement {
       // Every view gets the one list of calendars (and the week start) from here.
       const shared = { calendars: this._config.calendars, cache_events: this._config.cache_events };
       const weekStart = { week_start: this._config.week_start };
-      this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day, ...shared, people: this._config.people });
+      const columns = { person_headers: this._config.person_headers, keep_hidden_people: this._config.keep_hidden_people };
+      this._dayCard.setConfig({ type: 'custom:hearthlike-day-card', ...day, ...shared, ...columns, people: this._config.people });
       this._weekCard.setConfig({ type: 'custom:hearthlike-week-card', ...week, ...shared, ...weekStart });
       this._monthCard.setConfig({ type: 'custom:hearthlike-month-card', ...month, ...shared, ...weekStart });
     }
@@ -1571,7 +1574,8 @@ class HearthlikeDashboardCard extends HTMLElement {
     const make = () => {
       const cal = document.createElement(tag);
       // The people are shared with the calendar: they order its Day columns and filter.
-      cal.setConfig({ type: 'custom:' + tag, ...this._config.calendar, people: this._config.people });
+      // The badges are the column headers, and a hidden person keeps an empty column under their badge.
+      cal.setConfig({ type: 'custom:' + tag, person_headers: false, keep_hidden_people: true, ...this._config.calendar, people: this._config.people });
       if (this._hass) cal.hass = this._hass;
       host.appendChild(cal);
       this._calendar = cal;
@@ -2023,6 +2027,10 @@ class HearthlikeDayCard extends HTMLElement {
       title: config.title,
       calendars: this._withColors(Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : []),
       people: Array.isArray(config.people) ? config.people : [],
+      // false: no name and photo over a person's column (the dashboard's people badges are the headers).
+      person_headers: config.person_headers !== false,
+      // true: a person hidden by the filter keeps an empty column, so the columns stay under the badges.
+      keep_hidden_people: config.keep_hidden_people === true,
       // Keep a copy of the last loaded events in this browser, to show right after a reload.
       cache_events: config.cache_events === true,
     };
@@ -2213,10 +2221,10 @@ class HearthlikeDayCard extends HTMLElement {
       columns.forEach((col) => col.entities.push(...shared.map((c) => c.entity)));
     }
     if (all || !this._hidden) return columns;
+    const isHidden = (col) => this._hiddenColumns.has(col.key);
     return columns
-      .filter((col) => !this._hiddenColumns.has(col.key))
-      .map((col) => ({ ...col, entities: col.entities.filter((entity) => !this._hidden.has(entity)) }))
-      .filter((col) => col.entities.length || col.noCalendars);
+      .map((col) => ({ ...col, entities: isHidden(col) ? [] : col.entities.filter((entity) => !this._hidden.has(entity)) }))
+      .filter((col) => (col.person && this._config.keep_hidden_people) || (!isHidden(col) && (col.entities.length || col.noCalendars)));
   }
 
   _startOfDay(d) {
@@ -2964,8 +2972,11 @@ class HearthlikeDayCard extends HTMLElement {
     const hours = [];
     for (let h = hourStart; h <= hourEnd; h++) hours.push(h);
 
+    // A person's header can be left out (the dashboard's badges are the headers); the other columns keep theirs.
+    const showHeader = (col) => !(col.person && cfg.person_headers === false);
+    const anyHeader = columns.some(showHeader);
     const headers = columns
-      .map((col) => `
+      .map((col) => !showHeader(col) ? '<div class="col-header"></div>' : `
       <div class="col-header">${col.photo ? `<img class="col-avatar" src="${this._esc(col.photo)}" alt="">` : `<span class="dot" style="background:${this._esc(col.color)}"></span>`}<span class="col-name">${this._esc(col.name)}</span></div>`)
       .join('');
 
@@ -3103,10 +3114,10 @@ class HearthlikeDayCard extends HTMLElement {
           <button class="nav" id="next">&#8250;</button>
         </div>
         <div class="day-content${isPastDay ? ' past-day' : ''}">
-          <div class="headers-row">
+          ${anyHeader ? `<div class="headers-row">
             <div class="spacer"></div>
             <div class="headers-flex">${headers}</div>
-          </div>
+          </div>` : ''}
           ${allDayRow}
           <div class="grid-scroll">
             <div class="grid-wrap">

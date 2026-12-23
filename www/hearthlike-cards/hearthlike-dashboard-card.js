@@ -252,7 +252,8 @@ class HearthlikeDashboardCard extends HTMLElement {
     const make = () => {
       const cal = document.createElement(tag);
       // The people are shared with the calendar: they order its Day columns and filter.
-      cal.setConfig({ type: 'custom:' + tag, ...this._config.calendar, people: this._config.people });
+      // The badges are the column headers, and a hidden person keeps an empty column under their badge.
+      cal.setConfig({ type: 'custom:' + tag, person_headers: false, keep_hidden_people: true, ...this._config.calendar, people: this._config.people });
       if (this._hass) cal.hass = this._hass;
       host.appendChild(cal);
       this._calendar = cal;

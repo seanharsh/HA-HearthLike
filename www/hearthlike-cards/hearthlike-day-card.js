@@ -28,6 +28,10 @@ class HearthlikeDayCard extends HTMLElement {
       title: config.title,
       calendars: this._withColors(Array.isArray(config.calendars) ? config.calendars.filter((c) => c && c.entity) : []),
       people: Array.isArray(config.people) ? config.people : [],
+      // false: no name and photo over a person's column (the dashboard's people badges are the headers).
+      person_headers: config.person_headers !== false,
+      // true: a person hidden by the filter keeps an empty column, so the columns stay under the badges.
+      keep_hidden_people: config.keep_hidden_people === true,
       // Keep a copy of the last loaded events in this browser, to show right after a reload.
       cache_events: config.cache_events === true,
     };
@@ -218,10 +222,10 @@ class HearthlikeDayCard extends HTMLElement {
       columns.forEach((col) => col.entities.push(...shared.map((c) => c.entity)));
     }
     if (all || !this._hidden) return columns;
+    const isHidden = (col) => this._hiddenColumns.has(col.key);
     return columns
-      .filter((col) => !this._hiddenColumns.has(col.key))
-      .map((col) => ({ ...col, entities: col.entities.filter((entity) => !this._hidden.has(entity)) }))
-      .filter((col) => col.entities.length || col.noCalendars);
+      .map((col) => ({ ...col, entities: isHidden(col) ? [] : col.entities.filter((entity) => !this._hidden.has(entity)) }))
+      .filter((col) => (col.person && this._config.keep_hidden_people) || (!isHidden(col) && (col.entities.length || col.noCalendars)));
   }
 
   _startOfDay(d) {
@@ -969,8 +973,11 @@ class HearthlikeDayCard extends HTMLElement {
     const hours = [];
     for (let h = hourStart; h <= hourEnd; h++) hours.push(h);
 
+    // A person's header can be left out (the dashboard's badges are the headers); the other columns keep theirs.
+    const showHeader = (col) => !(col.person && cfg.person_headers === false);
+    const anyHeader = columns.some(showHeader);
     const headers = columns
-      .map((col) => `
+      .map((col) => !showHeader(col) ? '<div class="col-header"></div>' : `
       <div class="col-header">${col.photo ? `<img class="col-avatar" src="${this._esc(col.photo)}" alt="">` : `<span class="dot" style="background:${this._esc(col.color)}"></span>`}<span class="col-name">${this._esc(col.name)}</span></div>`)
       .join('');
 
@@ -1108,10 +1115,10 @@ class HearthlikeDayCard extends HTMLElement {
           <button class="nav" id="next">&#8250;</button>
         </div>
         <div class="day-content${isPastDay ? ' past-day' : ''}">
-          <div class="headers-row">
+          ${anyHeader ? `<div class="headers-row">
             <div class="spacer"></div>
             <div class="headers-flex">${headers}</div>
-          </div>
+          </div>` : ''}
           ${allDayRow}
           <div class="grid-scroll">
             <div class="grid-wrap">
