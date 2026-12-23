@@ -205,11 +205,14 @@ class HearthlikeCalendarCard extends HTMLElement {
     return (st && st.attributes && st.attributes.friendly_name) || id;
   }
 
-  // The Add Event list: every calendar the views show.
+  // The Add Event list: the calendars the views show that can take new events (the calendar's own
+  // supported_features says so), except those set to `add: false`.
   _calendarEntities() {
     if (!this._hass) return [];
+    const CREATE_EVENT = 1;
     return this._calendars()
-      .filter((c) => this._hass.states[c.entity])
+      .filter((c) => c.add !== false && this._hass.states[c.entity])
+      .filter((c) => (this._hass.states[c.entity].attributes.supported_features || 0) & CREATE_EVENT)
       .map((c) => ({ id: c.entity, name: c.name || this._friendlyName(c.entity) }));
   }
 
@@ -376,7 +379,7 @@ class HearthlikeCalendarCard extends HTMLElement {
         <label class="af-field">
           <span class="af-label">Calendar</span>
           <select class="af-input" id="af-cal">
-            ${cals.map((c) => `<option value="${this._esc(c.id)}">${this._esc(c.name)}</option>`).join('')}
+            ${cals.length ? cals.map((c) => `<option value="${this._esc(c.id)}">${this._esc(c.name)}</option>`).join('') : '<option value="">No calendar can add events</option>'}
           </select>
         </label>
         <label class="af-field">
@@ -446,6 +449,10 @@ class HearthlikeCalendarCard extends HTMLElement {
     const errorEl = dlg.querySelector('#af-error');
     errorEl.textContent = '';
     const entityId = dlg.querySelector('#af-cal').value;
+    if (!entityId) {
+      errorEl.textContent = 'No calendar can add events.';
+      return;
+    }
     const title = dlg.querySelector('#af-title').value.trim();
     const isAllDay = dlg.querySelector('#af-allday').checked;
     const startDate = dlg.querySelector('#af-start-date').value;
@@ -980,6 +987,7 @@ console.info(
 // shows); tapping it opens the details: entity, name, color, "Shows in", icon.
 //
 //   Shows in: its own column (default) | specific people (`person`) | a group (`group`) | every column (`shared`)
+//   Offer in Add Event: on by default; off sets `add: false`. Only calendars that can take new events are offered anyway.
 //
 // The list is set with `.value` and changes come back as a `calendars-changed` event ({ detail: { value } }).
 // Rows are added, removed and updated in place. Home Assistant sends every change straight back through
@@ -1021,7 +1029,7 @@ class HearthlikeCalendarsEditor extends HTMLElement {
     // An emptied option is dropped, so the default applies.
     Object.keys(patch).forEach((key) => {
       const empty = Array.isArray(next[key]) && next[key].length === 0;
-      if (next[key] === '' || next[key] === undefined || next[key] === false || empty) delete next[key];
+      if (next[key] === '' || next[key] === undefined || (next[key] === false && key !== 'add') || empty) delete next[key];
     });
     list[idx] = next;
     this._calendars = list;
@@ -1143,6 +1151,7 @@ class HearthlikeCalendarsEditor extends HTMLElement {
         .ce-line > :first-child { flex:1; min-width:0; }
         .ce-input, .ce-select { font:inherit; padding:8px; border-radius:6px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); box-sizing:border-box; width:100%; }
         .ce-color { width:44px; height:36px; border:none; background:none; padding:0; cursor:pointer; flex:none; }
+        .ce-check { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--primary-text-color); }
         .ce-field { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--secondary-text-color); }
         .ce-person, .ce-group-field { display:none; }
         .ce-row[data-mode="people"] .ce-person { display:block; }
@@ -1195,6 +1204,7 @@ class HearthlikeCalendarsEditor extends HTMLElement {
           <input class="ce-input ce-group" type="text" placeholder="e.g. Pets" />
         </label>
         <hearthlike-icon-field class="ce-icon"></hearthlike-icon-field>
+        <label class="ce-check"><input type="checkbox" class="ce-add" /> Offer in Add Event (if it can take new events)</label>
       </div>`;
     const field = row.querySelector('hearthlike-icon-field');
     field.label = 'Event icon (search, emoji, image URL or entity)';
@@ -1206,6 +1216,7 @@ class HearthlikeCalendarsEditor extends HTMLElement {
     row.querySelector('.ce-name').addEventListener('change', (ev) => this._update(idx, { name: ev.target.value.trim() }));
     row.querySelector('.ce-group').addEventListener('change', (ev) => this._update(idx, { group: ev.target.value.trim() }));
     row.querySelector('.ce-mode').addEventListener('change', (ev) => this._setMode(idx, ev.target.value));
+    row.querySelector('.ce-add').addEventListener('change', (ev) => this._update(idx, { add: ev.target.checked ? '' : false }));
     row.querySelector('.ce-up').addEventListener('click', () => this._move(idx, -1));
     row.querySelector('.ce-down').addEventListener('click', () => this._move(idx, 1));
     row.querySelector('.ce-remove').addEventListener('click', () => this._remove(idx));
@@ -1284,6 +1295,7 @@ class HearthlikeCalendarsEditor extends HTMLElement {
     // Never overwrite a name that is being typed.
     if (this.shadowRoot.activeElement !== name) name.value = cal.name || '';
     if (this.shadowRoot.activeElement !== group) group.value = cal.group || '';
+    row.querySelector('.ce-add').checked = cal.add !== false;
     if (this._hass) {
       const entity = row.querySelector('.ce-entity') || this._createEntityPicker(row, idx);
       if (entity.value !== (cal.entity || '')) entity.value = cal.entity || '';
@@ -3327,9 +3339,12 @@ class HearthlikeFabCard extends HTMLElement {
     return d.getFullYear() + '-' + this._pad(d.getMonth() + 1) + '-' + this._pad(d.getDate());
   }
 
-  // The calendars the dialog offers: the configured ones, or every calendar in Home Assistant.
+  // The calendars the dialog offers: the configured ones (except those set to `add: false`), or every calendar
+  // in Home Assistant. Only calendars that can take new events are listed.
   _calendarEntities() {
     if (!this._hass) return [];
+    const CREATE_EVENT = 1;
+    const canCreate = (id) => id && this._hass.states[id] && ((this._hass.states[id].attributes || {}).supported_features || 0) & CREATE_EVENT;
     const toOption = (id) => ({
       id,
       name: (this._hass.states[id].attributes && this._hass.states[id].attributes.friendly_name) || id,
@@ -3337,12 +3352,14 @@ class HearthlikeFabCard extends HTMLElement {
     const configured = this._config && Array.isArray(this._config.calendars) ? this._config.calendars : null;
     if (configured) {
       return configured
+        .filter((c) => !(c && typeof c === 'object' && c.add === false))
         .map((c) => (typeof c === 'string' ? c : c && (c.entity || c.entity_id)))
-        .filter((id) => id && this._hass.states[id])
+        .filter(canCreate)
         .map(toOption);
     }
     return Object.keys(this._hass.states)
       .filter((id) => id.startsWith('calendar.'))
+      .filter(canCreate)
       .map(toOption);
   }
 
@@ -3374,7 +3391,7 @@ class HearthlikeFabCard extends HTMLElement {
         <label class="af-field">
           <span class="af-label">Calendar</span>
           <select class="af-input" id="af-cal">
-            ${calendars.map((c) => `<option value="${this._esc(c.id)}">${this._esc(c.name)}</option>`).join('')}
+            ${calendars.length ? calendars.map((c) => `<option value="${this._esc(c.id)}">${this._esc(c.name)}</option>`).join('') : '<option value="">No calendar can add events</option>'}
           </select>
         </label>
         <label class="af-field">
@@ -3442,6 +3459,10 @@ class HearthlikeFabCard extends HTMLElement {
     const errorEl = dlg.querySelector('#af-error');
     errorEl.textContent = '';
     const entityId = dlg.querySelector('#af-cal').value;
+    if (!entityId) {
+      errorEl.textContent = 'No calendar can add events.';
+      return;
+    }
     const title = dlg.querySelector('#af-title').value.trim();
     const isAllDay = dlg.querySelector('#af-allday').checked;
     const startDate = dlg.querySelector('#af-start-date').value;

@@ -201,11 +201,14 @@ class HearthlikeCalendarCard extends HTMLElement {
     return (st && st.attributes && st.attributes.friendly_name) || id;
   }
 
-  // The Add Event list: every calendar the views show.
+  // The Add Event list: the calendars the views show that can take new events (the calendar's own
+  // supported_features says so), except those set to `add: false`.
   _calendarEntities() {
     if (!this._hass) return [];
+    const CREATE_EVENT = 1;
     return this._calendars()
-      .filter((c) => this._hass.states[c.entity])
+      .filter((c) => c.add !== false && this._hass.states[c.entity])
+      .filter((c) => (this._hass.states[c.entity].attributes.supported_features || 0) & CREATE_EVENT)
       .map((c) => ({ id: c.entity, name: c.name || this._friendlyName(c.entity) }));
   }
 
@@ -372,7 +375,7 @@ class HearthlikeCalendarCard extends HTMLElement {
         <label class="af-field">
           <span class="af-label">Calendar</span>
           <select class="af-input" id="af-cal">
-            ${cals.map((c) => `<option value="${this._esc(c.id)}">${this._esc(c.name)}</option>`).join('')}
+            ${cals.length ? cals.map((c) => `<option value="${this._esc(c.id)}">${this._esc(c.name)}</option>`).join('') : '<option value="">No calendar can add events</option>'}
           </select>
         </label>
         <label class="af-field">
@@ -442,6 +445,10 @@ class HearthlikeCalendarCard extends HTMLElement {
     const errorEl = dlg.querySelector('#af-error');
     errorEl.textContent = '';
     const entityId = dlg.querySelector('#af-cal').value;
+    if (!entityId) {
+      errorEl.textContent = 'No calendar can add events.';
+      return;
+    }
     const title = dlg.querySelector('#af-title').value.trim();
     const isAllDay = dlg.querySelector('#af-allday').checked;
     const startDate = dlg.querySelector('#af-start-date').value;

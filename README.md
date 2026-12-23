@@ -39,7 +39,9 @@ The day, week and month cards on their own:
 
 List your calendars once; every view (and the add-event button) uses the list. Leave it out to show every
 calendar in Home Assistant. It is also in the visual editor's Calendars tab: each calendar is one collapsed line, and
-tapping it opens its color, icon and where it shows (its own column, specific people, a group, or every column). **Add all
+tapping it opens its color, icon, where it shows (its own column, specific people, a group, or every column) and whether the Add
+Event dialog offers it. The dialog only lists calendars that can take new events (read-only ones, such as holiday feeds, are
+left out), and `add: false` leaves out others you don't want in it. **Add all
 Home Assistant calendars** fills the list in one click.
 
 ```yaml
@@ -57,6 +59,8 @@ calendars:
     person: [person.alex, person.sam]   # a list puts it in each person's column
   - entity: calendar.pets
     group: Pets             # optional: a column and filter group that is not a person
+  - entity: calendar.holidays
+    add: false              # optional: leave out of the Add Event dialog
 people:                     # optional: the Day columns' order (each person always gets a column)
   - entity: person.alex
 week_start: monday          # sunday (default) | monday | saturday

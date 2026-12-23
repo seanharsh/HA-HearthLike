@@ -56,9 +56,12 @@ class HearthlikeFabCard extends HTMLElement {
     return d.getFullYear() + '-' + this._pad(d.getMonth() + 1) + '-' + this._pad(d.getDate());
   }
 
-  // The calendars the dialog offers: the configured ones, or every calendar in Home Assistant.
+  // The calendars the dialog offers: the configured ones (except those set to `add: false`), or every calendar
+  // in Home Assistant. Only calendars that can take new events are listed.
   _calendarEntities() {
     if (!this._hass) return [];
+    const CREATE_EVENT = 1;
+    const canCreate = (id) => id && this._hass.states[id] && ((this._hass.states[id].attributes || {}).supported_features || 0) & CREATE_EVENT;
     const toOption = (id) => ({
       id,
       name: (this._hass.states[id].attributes && this._hass.states[id].attributes.friendly_name) || id,
@@ -66,12 +69,14 @@ class HearthlikeFabCard extends HTMLElement {
     const configured = this._config && Array.isArray(this._config.calendars) ? this._config.calendars : null;
     if (configured) {
       return configured
+        .filter((c) => !(c && typeof c === 'object' && c.add === false))
         .map((c) => (typeof c === 'string' ? c : c && (c.entity || c.entity_id)))
-        .filter((id) => id && this._hass.states[id])
+        .filter(canCreate)
         .map(toOption);
     }
     return Object.keys(this._hass.states)
       .filter((id) => id.startsWith('calendar.'))
+      .filter(canCreate)
       .map(toOption);
   }
 
@@ -103,7 +108,7 @@ class HearthlikeFabCard extends HTMLElement {
         <label class="af-field">
           <span class="af-label">Calendar</span>
           <select class="af-input" id="af-cal">
-            ${calendars.map((c) => `<option value="${this._esc(c.id)}">${this._esc(c.name)}</option>`).join('')}
+            ${calendars.length ? calendars.map((c) => `<option value="${this._esc(c.id)}">${this._esc(c.name)}</option>`).join('') : '<option value="">No calendar can add events</option>'}
           </select>
         </label>
         <label class="af-field">
@@ -171,6 +176,10 @@ class HearthlikeFabCard extends HTMLElement {
     const errorEl = dlg.querySelector('#af-error');
     errorEl.textContent = '';
     const entityId = dlg.querySelector('#af-cal').value;
+    if (!entityId) {
+      errorEl.textContent = 'No calendar can add events.';
+      return;
+    }
     const title = dlg.querySelector('#af-title').value.trim();
     const isAllDay = dlg.querySelector('#af-allday').checked;
     const startDate = dlg.querySelector('#af-start-date').value;
