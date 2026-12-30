@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
+Initial release.
+
 ### Added
 - Dashboard card: the people badges are the Day columns' headers (no second name and photo over each column), and a person hidden with the filter or a badge tap keeps an empty column so the columns stay under their badges. `person_headers` and `keep_hidden_people` on the calendar card control this; the dashboard sets them for you.
 - Add event: the dialog lists only calendars that can take new events, and a calendar can be left out with `add: false` (a checkbox in the Calendars tab).

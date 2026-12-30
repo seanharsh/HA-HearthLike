@@ -3,8 +3,6 @@
 Lovelace dashboard cards for a family wall display: a shared calendar with day, week and month views and
 quick add/edit/delete.
 
-> **Status:** pre-release. There is no tagged release yet, so HACS can't install it until the first one.
-
 - **Calendar views** — day, week and month, plus a combined card with an add-event button
 - **Edit in place** — add, edit and delete calendar events (including recurring ones) from the dashboard
 - **All-in-one dashboard card** — weather and clock, people badges, the calendar and quick toggle buttons on one panel view
@@ -238,13 +236,22 @@ The CSS variables also work when set from card-mod or a theme, since they inheri
 
 ## Installation
 
-### Via HACS
+### Via the Marketplace (Home Assistant 2026.11 and newer)
+
+1. Open **Settings → Marketplace**
+2. Choose **Add from link** and enter `seanharsh/HA-HearthLike` (or the full GitHub URL); it is detected as a dashboard
+3. Select **HearthLike Cards**, then **Download**
+4. Reload the browser so the dashboard resource is picked up
+
+### Via HACS (older releases)
 
 1. Open **HACS** from the Home Assistant sidebar
 2. Open the ⋮ menu → **Custom repositories**, add
    `https://github.com/seanharsh/HA-HearthLike` with type **Dashboard**
 3. Search for "HearthLike", select **HearthLike Cards**, then **Download**
 4. Restart Home Assistant (or reload the browser) so the dashboard resource is picked up
+
+Home Assistant 2026.11 moved HACS into core as the Marketplace; an existing HACS install carries over on its own.
 
 ### Manual
 
