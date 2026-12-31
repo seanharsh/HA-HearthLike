@@ -1,37 +1,77 @@
-# HearthLike Cards for Home Assistant
+<h1 align="center">HearthLike Cards for Home Assistant</h1>
 
-Lovelace dashboard cards for a family wall display: a shared calendar with day, week and month views and
-quick add/edit/delete.
+<p align="center">
+  Lovelace dashboard cards for a family wall display: a shared calendar with day, week and month views,<br>
+  people badges, and quick add/edit/delete.
+</p>
+
+<p align="center">
+  <a href="https://github.com/seanharsh/HA-HearthLike/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/seanharsh/HA-HearthLike?style=flat-square"></a>
+  <a href="https://github.com/seanharsh/HA-HearthLike/actions/workflows/hacs.yml"><img alt="HACS validation" src="https://img.shields.io/github/actions/workflow/status/seanharsh/HA-HearthLike/hacs.yml?branch=main&label=HACS%20validation&style=flat-square"></a>
+  <img alt="HACS: Dashboard" src="https://img.shields.io/badge/HACS-Dashboard-41BDF5?style=flat-square">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/seanharsh/HA-HearthLike?style=flat-square"></a>
+</p>
+
+<p align="center">
+  <a href="docs/hero.jpg"><img alt="The HearthLike dashboard card on two wall-mounted displays, one landscape and one portrait: weather and clock, people badges, a calendar with a column under each person, and quick buttons" src="docs/hero.jpg" width="100%"></a>
+</p>
+
+<p align="center"><sub>The dashboard card on a landscape (16:9) and a portrait (9:16) wall display. It sizes itself to the screen.</sub></p>
 
 - **Calendar views** — day, week and month, plus a combined card with an add-event button
-- **Edit in place** — add, edit and delete calendar events (including recurring ones) from the dashboard
+- **Edit in place** — add events, and edit or delete them (recurring ones included), from the dashboard
 - **All-in-one dashboard card** — weather and clock, people badges, the calendar and quick toggle buttons on one panel view
+- **Made for wall displays** — fills a landscape or portrait screen; the header, people badges and buttons size themselves from the screen
 - **Visual editors** — the cards can be configured from the dashboard UI, and the dashboard card accepts custom CSS
+
+**Install:** Settings → Marketplace → Add from link → `seanharsh/HA-HearthLike` → Download. HACS and manual steps are under
+[Installation](#installation).
+
+## See it in action
+
+<p align="center">
+  <img alt="Switching between the Day, Weekly and Monthly tabs, and hiding and showing one person's events with their badge" src="docs/demo.gif" width="80%">
+</p>
+
+<p align="center"><sub>With the `toggle-events` tap action, tapping a person's badge hides their events (their column stays in place); the tabs switch views.</sub></p>
 
 ## Screenshots
 
-The all-in-one dashboard card, with weather and clock, people badges, the calendar and quick buttons:
+Click an image for full size.
 
-![HearthLike dashboard card](docs/dashboard-card.png)
-
-The day, week and month cards on their own:
-
-![HearthLike day card](docs/day-card.png)
-
-![HearthLike week card](docs/week-card.png)
-
-![HearthLike month card](docs/month-card.png)
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="docs/dashboard-card-light.png"><img alt="The dashboard card: weather and clock, people badges, a calendar and quick buttons" src="docs/dashboard-card-light.png" width="100%"></a><br>
+      <sub><b>Dashboard</b> · weather, people, calendar and quick buttons</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/day-card-light.png"><img alt="The day card: one column per person" src="docs/day-card-light.png" width="100%"></a><br>
+      <sub><b>Day</b> · one column per person</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="docs/week-card-light.png"><img alt="The week card: an hourly grid for the week" src="docs/week-card-light.png" width="100%"></a><br>
+      <sub><b>Week</b> · hourly grid</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/month-card-light.png"><img alt="The month card: event boxes in each day" src="docs/month-card-light.png" width="100%"></a><br>
+      <sub><b>Month</b> · events in each day</sub>
+    </td>
+  </tr>
+</table>
 
 ## Cards at a Glance
 
 | Card | What it does |
 |---|---|
+| Dashboard (`hearthlike-dashboard-card`) | All-in-one wall display for a panel view: weather + clock, people badges, the calendar, and quick toggle buttons |
 | Day (`hearthlike-day-card`) | One day, one column per person (or per calendar) |
 | Week (`hearthlike-week-card`) | An hourly week grid with all-day row and now-line, or a day list over several weeks |
 | Month (`hearthlike-month-card`) | Month grid with event boxes in each day, or colored dots with the selected day's events below |
 | Add event button (`hearthlike-fab-card`) | Floating "+" that creates a calendar event |
 | Calendar (`hearthlike-calendar-card`) | Day / Week / Month in a single card with the add button built in |
-| Dashboard (`hearthlike-dashboard-card`) | All-in-one wall display for a panel view: weather + clock, people badges, the calendar, and quick toggle buttons |
 
 ## Calendars
 
@@ -65,9 +105,9 @@ week_start: monday          # sunday (default) | monday | saturday
 ```
 
 - **Day columns:** one per person (all of that person's calendars together), one per `group` name, and one per
-  calendar that has neither. People come first, in the `people` order, then groups. Everyone listed in `people` always has
+  calendar that has neither. People come first, in the `people` order, then any other people, then groups and single calendars. Everyone listed in `people` always has
   a column, even with no calendar of their own, so the columns match the dashboard's people badges. A calendar can list several
-  people and then shows in each of their columns. A `shared` calendar has no column of its own and shows in every column.
+  people and then shows in each of their columns. A `shared` calendar has no column of its own and shows in every column (it only gets its own when there are no other columns).
 - **Under the dashboard card's badges:** the badges are the column headers, so the calendar leaves out the name and photo
   over each person's column (`person_headers: false`), and a hidden person keeps an empty column (`keep_hidden_people: true`).
   Group and no-person columns keep a small header. Both can be set under the dashboard's `calendar:`; on a standalone
@@ -77,7 +117,9 @@ week_start: monday          # sunday (default) | monday | saturday
   month views a calendar with people or a group is hidden once all of its people and groups are. Nothing is reloaded. The choice is kept in the browser; Reset shows
   everything again.
 - `hearthlike-day-card`, `hearthlike-week-card` and `hearthlike-month-card` take the same `calendars` list on their
-  own (the day card also takes `people`). The dashboard card passes its `people` to the calendar.
+  own (the day card also takes `people`). The dashboard card passes its `people` to the calendar. The standalone
+  `hearthlike-fab-card` takes `calendars` too (entity ids or objects with `add: false`); without it, it offers every calendar
+  that can take new events.
 
 ## Loading and updates
 
@@ -214,7 +256,9 @@ buttons and "+" stay on screen on small displays. Only when the calendar would d
   `--hearthlike-button-icon-size`, `--hearthlike-button-padding`, `--hearthlike-calendar-min-height`.
   The calendar views (inside this card or on their own) also read `--hearthlike-tab-font-size` (14px),
   `--hearthlike-day-name-size` (20px, week column headings), `--hearthlike-day-number-size` (29px, week),
-  `--hearthlike-event-title-size` (14px) and `--hearthlike-event-time-size` (11.9px).
+  `--hearthlike-event-title-size` (14px) and `--hearthlike-event-time-size` (11.9px). The day, week and month cards
+  keep a minimum height of `--hearthlike-view-min-height` (400px); the week list leaves `--hearthlike-week-bottom-space`
+  (16px) under its last row, and the month's `dots` day list is inset by `--hearthlike-month-list-inset` (24px).
 - **The `style` option**: your CSS is applied inside the card and wins over the built-in rules. It is also
   in the visual editor (General tab).
 
@@ -262,8 +306,9 @@ Home Assistant 2026.11 moved HACS into core as the Marketplace; an existing HACS
 ## Requirements
 
 - **Home Assistant 2026.10.1** or newer (the oldest release the cards have been tested on)
-- **Calendar cards**: one or more `calendar.*` entities that support creating and editing events
-  (for example [Local Calendar](https://www.home-assistant.io/integrations/local_calendar/))
+- **Calendars**: one or more `calendar.*` entities. To add, edit or delete events from the cards, the calendar has to
+  support it (for example [Local Calendar](https://www.home-assistant.io/integrations/local_calendar/)); read-only
+  calendars are shown but not offered in the Add Event dialog
 
 The day, week and month cards size themselves to their container, so place them in a panel view or a
 sections/grid layout with a fixed height. See [`example-dashboard.yaml`](example-dashboard.yaml) for a
