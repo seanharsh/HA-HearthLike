@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- A calendar `color` containing a double quote could break out of the style attribute in the day, week and month event boxes; the value is now escaped everywhere it is used.
+
 ## [0.1.0] - 2026-12-30
 
 Initial release.

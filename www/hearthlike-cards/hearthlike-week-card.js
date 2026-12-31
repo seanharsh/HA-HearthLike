@@ -1169,7 +1169,7 @@ class HearthlikeWeekCard extends HTMLElement {
           rrule: it.rrule,
         });
         return `
-      <div class="allday-box${it.isPast ? ' past-day' : ''}" data-idx="${ridx}" style="top:${it.lane * (laneHeight + laneGap)}px;left:${left};width:${width};height:${laneHeight}px;background:${it.color}">
+      <div class="allday-box${it.isPast ? ' past-day' : ''}" data-idx="${ridx}" style="top:${it.lane * (laneHeight + laneGap)}px;left:${left};width:${width};height:${laneHeight}px;background:${this._esc(it.color)}">
         ${this._iconHtml(this._iconFor(it.entityId))}${this._esc(it.title)}
       </div>`;
       })
@@ -1231,7 +1231,7 @@ class HearthlikeWeekCard extends HTMLElement {
               rrule: e.rrule,
             });
             return `
-          <div class="event${isPastEvent ? ' past' : ''}" data-idx="${ridx}" style="top:${e.top}px;height:${e.height}px;left:calc(${e.leftPct}% + ${inset}px);width:calc(${e.widthPct}% - ${inset * 2}px);background:${e.color}">
+          <div class="event${isPastEvent ? ' past' : ''}" data-idx="${ridx}" style="top:${e.top}px;height:${e.height}px;left:calc(${e.leftPct}% + ${inset}px);width:calc(${e.widthPct}% - ${inset * 2}px);background:${this._esc(e.color)}">
             <div class="event-title">${this._iconHtml(this._iconFor(e.entityId))}${this._esc(e.title)}</div>
             <div class="event-time">${this._formatTime(e.startMin)} – ${this._formatTime(e.endMin)}</div>
           </div>`;

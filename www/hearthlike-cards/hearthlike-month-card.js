@@ -989,7 +989,7 @@ class HearthlikeMonthCard extends HTMLElement {
             const meta = e.isAllDay ? 'Entire day' : this._formatTime(e.startMin) + ' – ' + this._formatTime(e.endMin);
             const isPastEvent = !e.isAllDay && isToday && e.endMin <= today.getHours() * 60 + today.getMinutes();
             return `
-          <div class="mevent${isPastEvent ? ' past' : ''}" data-idx="${ridx}" style="background:${e.color}">
+          <div class="mevent${isPastEvent ? ' past' : ''}" data-idx="${ridx}" style="background:${this._esc(e.color)}">
             <div class="mevent-meta">${this._esc(meta)}</div>
             <div class="mevent-title">${this._iconHtml(this._iconFor(e.entityId))}${this._esc(e.title)}</div>
           </div>`;
