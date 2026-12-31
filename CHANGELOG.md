@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Submitted to the HACS default list, which feeds the Home Assistant Marketplace (Home Assistant 2026.11 and newer). Until it is listed there, add `seanharsh/HA-HearthLike` from Settings → Marketplace → Add from link, or as a HACS custom repository of type Dashboard.
+
 ### Fixed
 - A calendar `color` containing a double quote could break out of the style attribute in the day, week and month event boxes; the value is now escaped everywhere it is used.
 - Month view (event boxes): today's finished events are dimmed again.
