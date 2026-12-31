@@ -4931,7 +4931,8 @@ class HearthlikeMonthCard extends HTMLElement {
     const monthLabel = this._MONTH_NAMES[monthStart.getMonth()] + ' ' + monthStart.getFullYear();
     const days = this._buildMonthDays(monthStart);
     const numWeeks = days.length / 7;
-    const today = this._startOfDay(new Date());
+    const now = new Date();
+    const today = this._startOfDay(now);
     const todayKey = this._dateKey(today);
     const dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const first = this._config.week_start;
@@ -4960,7 +4961,7 @@ class HearthlikeMonthCard extends HTMLElement {
               rrule: e.rrule,
             });
             const meta = e.isAllDay ? 'Entire day' : this._formatTime(e.startMin) + ' – ' + this._formatTime(e.endMin);
-            const isPastEvent = !e.isAllDay && isToday && e.endMin <= today.getHours() * 60 + today.getMinutes();
+            const isPastEvent = !e.isAllDay && isToday && e.endMin <= now.getHours() * 60 + now.getMinutes();
             return `
           <div class="mevent${isPastEvent ? ' past' : ''}" data-idx="${ridx}" style="background:${this._esc(e.color)}">
             <div class="mevent-meta">${this._esc(meta)}</div>
