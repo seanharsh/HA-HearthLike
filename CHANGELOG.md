@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-31
+
 ### Added
 - Submitted to the HACS default list, which feeds the Home Assistant Marketplace (Home Assistant 2026.11 and newer). Until it is listed there, add `seanharsh/HA-HearthLike` from Settings → Marketplace → Add from link, or as a HACS custom repository of type Dashboard.
 

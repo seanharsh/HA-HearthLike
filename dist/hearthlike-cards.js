@@ -974,7 +974,7 @@ if (!window.customCards.some((c) => c.type === 'hearthlike-calendar-card'))
 
 // Version banner. dist/build.sh fills in the version from CHANGELOG.md; unbundled or unreleased shows "dev".
 console.info(
-  '%c HEARTHLIKE-CALENDAR-CARD %c ' + ('0.1.0'.startsWith('__') ? 'dev' : 'v0.1.0') + ' ',
+  '%c HEARTHLIKE-CALENDAR-CARD %c ' + ('0.1.1'.startsWith('__') ? 'dev' : 'v0.1.1') + ' ',
   'color:#fff;background:#03a9f4;font-weight:700;',
   'color:#03a9f4;background:#fff;font-weight:700;'
 );
@@ -1988,7 +1988,7 @@ if (!window.customCards.some((c) => c.type === 'hearthlike-dashboard-card'))
 
 // Version banner. dist/build.sh fills in the version from CHANGELOG.md; unbundled or unreleased shows "dev".
 console.info(
-  '%c HEARTHLIKE-DASHBOARD-CARD %c ' + ('0.1.0'.startsWith('__') ? 'dev' : 'v0.1.0') + ' ',
+  '%c HEARTHLIKE-DASHBOARD-CARD %c ' + ('0.1.1'.startsWith('__') ? 'dev' : 'v0.1.1') + ' ',
   'color:#fff;background:#03a9f4;font-weight:700;',
   'color:#03a9f4;background:#fff;font-weight:700;'
 );
@@ -3283,7 +3283,7 @@ if (!customElements.get('hearthlike-day-card-editor')) customElements.define('he
 
 // Version banner. dist/build.sh fills in the version from CHANGELOG.md; unbundled or unreleased shows "dev".
 console.info(
-  '%c HEARTHLIKE-DAY-CARD %c ' + ('0.1.0'.startsWith('__') ? 'dev' : 'v0.1.0') + ' ',
+  '%c HEARTHLIKE-DAY-CARD %c ' + ('0.1.1'.startsWith('__') ? 'dev' : 'v0.1.1') + ' ',
   'color:#fff;background:#03a9f4;font-weight:700;',
   'color:#03a9f4;background:#fff;font-weight:700;'
 );
@@ -3591,7 +3591,7 @@ if (!window.customCards.some((c) => c.type === 'hearthlike-fab-card'))
 
 // Version banner. dist/build.sh fills in the version from CHANGELOG.md; unbundled or unreleased shows "dev".
 console.info(
-  '%c HEARTHLIKE-FAB-CARD %c ' + ('0.1.0'.startsWith('__') ? 'dev' : 'v0.1.0') + ' ',
+  '%c HEARTHLIKE-FAB-CARD %c ' + ('0.1.1'.startsWith('__') ? 'dev' : 'v0.1.1') + ' ',
   'color:#fff;background:#03a9f4;font-weight:700;',
   'color:#03a9f4;background:#fff;font-weight:700;'
 );
@@ -5135,7 +5135,7 @@ if (!customElements.get('hearthlike-month-card-editor')) customElements.define('
 
 // Version banner. dist/build.sh fills in the version from CHANGELOG.md; unbundled or unreleased shows "dev".
 console.info(
-  '%c HEARTHLIKE-MONTH-CARD %c ' + ('0.1.0'.startsWith('__') ? 'dev' : 'v0.1.0') + ' ',
+  '%c HEARTHLIKE-MONTH-CARD %c ' + ('0.1.1'.startsWith('__') ? 'dev' : 'v0.1.1') + ' ',
   'color:#fff;background:#03a9f4;font-weight:700;',
   'color:#03a9f4;background:#fff;font-weight:700;'
 );
@@ -6626,7 +6626,7 @@ if (!customElements.get('hearthlike-week-card-editor')) customElements.define('h
 
 // Version banner. dist/build.sh fills in the version from CHANGELOG.md; unbundled or unreleased shows "dev".
 console.info(
-  '%c HEARTHLIKE-WEEK-CARD %c ' + ('0.1.0'.startsWith('__') ? 'dev' : 'v0.1.0') + ' ',
+  '%c HEARTHLIKE-WEEK-CARD %c ' + ('0.1.1'.startsWith('__') ? 'dev' : 'v0.1.1') + ' ',
   'color:#fff;background:#03a9f4;font-weight:700;',
   'color:#03a9f4;background:#fff;font-weight:700;'
 );
